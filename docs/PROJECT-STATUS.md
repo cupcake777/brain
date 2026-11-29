@@ -1,6 +1,6 @@
 # Brain project status
 
-Last verified: 2026-11-28.
+Last verified: 2026-11-29.
 
 ## Purpose
 
@@ -93,3 +93,21 @@ The environment organizer accepts an explicit `--retire-manifest`; its default r
 The applied November 28 batch leaves zero pending compatibility proposals, with 143 database-only, 392 export-approved, 36 superseded and 12 rejected/archived records. Independent comparison added 20 exact-content-bound knowledge relationships, withdrew six misleading comparisons and archived 28 comparisons invalidated by scope changes. There are 234 current typed relationships and zero stale current comparisons. These are the deployment snapshot counts, not timeless product guarantees. All 583 original proposal bodies/evidence and the 117 pre-existing knowledge records passed preservation checks.
 
 Validation: full regression `785 passed, 5 skipped`; the subsequent relationship-withdrawal and curation regression `21 passed`. Production service/worker restart, database integrity, approved-proposal processing coverage and deployed desktop/mobile pages are checked separately. Operational plans, database backups and browser authentication stay outside the source repository.
+
+## Exported historical rule review (November 29, 2026)
+
+An operator review read all 59 pre-August knowledge records and 71 pre-August proposals that were actually eligible for agent exports at the initial snapshot. Knowledge decisions: 27 retained, 17 restricted to their applicability, 13 retired and two duplicate records merged. Proposal decisions: 27 retained, 15 moved to database-only approval with restricted applicability, 15 retired/rejected and 14 duplicates superseded. Three restricted knowledge records have evidenced host/project mappings; 14 remain withheld until their applicability can be resolved. Explicit user continuity directives remain available. Age selected the review candidates; current content, source comparisons and applicability determined their disposition.
+
+The review plan binds each decision to a content-and-scope digest and the expected lifecycle state. The application is atomic and idempotent, records the reviewer/session and exact supporting evidence, and rejects a changed target before applying any decision. All 583 original proposal bodies/evidence and all 195 original knowledge bodies/evidence were preserved. Six comparisons invalidated by narrower applicability moved to history, and 16 explicitly compared duplicate relationships were recorded. Review notes distinguish this source/content assessment from re-execution of historical scientific tasks.
+
+Proposal exports now check the lifecycle of linked knowledge, closing the path by which nine proposals linked to already-deprecated knowledge could continue appearing in agent files. Rebuild discovery also includes previously written project exports, so withdrawing a project's last eligible source clears its previous output. The obsolete April patch log moved from active exports to the operator archive. Global, project, knowledge, lane and shared-agent-context files were rebuilt; the deployed snapshot has 30 exportable knowledge records and 30 exportable proposals across all project scopes, including 25 globally eligible proposals. Broader approval counts still include intentionally restricted or retired sources and are not the effective export count.
+
+Validation: 98 export, applicability, pipeline, runtime and store regression tests passed; rehearsal checked stale-plan rejection, transaction rollback and idempotent replay. Production checks confirmed database integrity, all original content/evidence preserved, 32 default-search withdrawal cases, three known-scope retrieval cases and 128 obsolete-phrase/file comparisons. The approved-proposal worker created no replacement for withdrawn knowledge and reported zero failures. Deployed authenticated desktop/mobile pages showed the retain/scope/retire review labels, healthy service state and zero browser errors; current comparisons have zero stale digests. Backups, the complete per-record plan and operational evidence remain outside the source repository.
+
+## Proposal redundancy cleanup (November 29, 2026)
+
+A second operator batch compared the full stored proposal bodies, applicability, lifecycle and knowledge provenance. Twelve exact duplicate submissions were superseded; two copies of already-rejected submissions inherited the original rejection. Twenty import fragments were archived: 13 contained only a dated filename and seven contained only evidence-resubmission boilerplate. The seven boilerplate records referenced different files and were archived individually rather than treated as equivalent lessons. Two reverse duplicate references to already-superseded versions were cleared while preserving the source records and their existing approval/retirement decisions. Historical terminal records and merely similar topics were left for their own evidence-based review.
+
+The batch uses content/scope digests plus explicit lifecycle, lineage, link and retirement preconditions. All 583 proposals and 195 knowledge records, original bodies/evidence, applicability scopes, knowledge links and prior retirement reasons are preserved; 36 attributed reviews and 14 exact duplicate relationships record the decisions. Rehearsal confirmed the same 30 exportable knowledge records and 30 exportable proposals, including 25 global proposals, and unchanged knowledge eligibility across ten environment contexts. Nine maintenance checks exercised stale-source/target rejection, provenance guards, whole-transaction rollback, idempotent replay and plan identity binding. Operational plans and backups stay outside the source repository.
+
+The deployed relationship cards also constrain long-text wrapping after browser verification exposed a mobile overflow on a newly linked duplicate. The existing editorial relationships and workspace regression passed (13 tests).

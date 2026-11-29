@@ -666,6 +666,12 @@ class HermesRepository:
                        WHERE l.proposal_id=p.proposal_id AND s.server_id<>''
                      )
                      AND NOT EXISTS (
+                       SELECT 1 FROM proposal_knowledge_links l
+                       JOIN knowledge_nodes k ON k.id = l.knowledge_id
+                       WHERE l.proposal_id = p.proposal_id
+                         AND k.stage NOT IN ('canonized', 'verified', 'refined')
+                     )
+                     AND NOT EXISTS (
                        SELECT 1 FROM proposal_knowledge_retirements r
                        WHERE r.proposal_id = p.proposal_id
                      )"""
@@ -684,14 +690,18 @@ class HermesRepository:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT DISTINCT p.project_key
-                FROM proposals p
-                WHERE p.state = 'approved_for_export' AND p.scope != 'global'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM proposal_knowledge_retirements r
-                    WHERE r.proposal_id = p.proposal_id
-                  )
-                ORDER BY p.project_key ASC
+                SELECT project_key FROM (
+                    SELECT DISTINCT p.project_key
+                    FROM proposals p
+                    WHERE p.state = 'approved_for_export' AND p.scope != 'global'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM proposal_knowledge_retirements r
+                        WHERE r.proposal_id = p.proposal_id
+                      )
+                    UNION
+                    SELECT project_key FROM exports WHERE scope_type = 'project'
+                )
+                ORDER BY project_key ASC
                 """
             ).fetchall()
         return [str(row["project_key"]) for row in rows]

@@ -204,6 +204,46 @@ def test_scope_retirement_and_stage_limits_remain_effective(tmp_path: Path) -> N
             assert f"Standalone guidance {node_id}." not in text, path
 
 
+@pytest.mark.parametrize("stage", ["deprecated", "draft", "quarantined"])
+def test_inactive_linked_knowledge_withdraws_all_proposal_exports(tmp_path: Path, stage: str) -> None:
+    repo = HermesRepository(tmp_path / "brain.sqlite3")
+    marker = "withdrawnquartz guidance must leave every agent export."
+    node_id = _node(repo, "inactive-linked", content=marker, summary=marker)
+    for proposal_id in ("legacy-source", "merged-source"):
+        repo.insert_proposal(_proposal(proposal_id, state="approved_for_export", memory=marker))
+        repo.link_proposal_knowledge(proposal_id, node_id, action="merged")
+    compiler = ExportCompiler(repo=repo, sync_root=tmp_path / "sync")
+    assert marker in compiler.build_claude_md_export().read_text()
+
+    # A lifecycle change must take effect without a separate retirement record.
+    repo.update_knowledge_node(node_id, stage=stage)
+    assert repo.list_exportable() == []
+    assert repo.list_exportable("brain") == []
+    for path in _all_agent_exports(compiler):
+        assert "withdrawnquartz" not in path.read_text(), path
+    sync_approved_proposals(repo)
+    assert repo.get_knowledge_node(node_id).stage == stage
+    assert repo.get_proposal("legacy-source")["state"] == "approved_for_export"
+
+
+def test_withdrawing_last_project_source_rewrites_previous_export(tmp_path: Path) -> None:
+    repo = HermesRepository(tmp_path / "brain.sqlite3")
+    proposal = _proposal("last-project-source", state="approved_for_export", memory="previousquartz project rule.")
+    proposal["scope"] = "project"
+    repo.insert_proposal(proposal)
+    node_id = _node(repo, "last-project-node")
+    repo.link_proposal_knowledge(proposal["proposal_id"], node_id, action="legacy")
+    compiler = ExportCompiler(repo=repo, sync_root=tmp_path / "sync")
+    path = compiler.build_project_export("brain")
+    assert "previousquartz" in path.read_text()
+
+    repo.retire_proposal_knowledge(proposal["proposal_id"], "Explicitly withdrawn after review")
+    for project_key in repo.list_exportable_project_keys():
+        compiler.build_project_export(project_key)
+    assert "previousquartz" not in path.read_text()
+    assert "No approved export rules yet." in path.read_text()
+
+
 def test_db_only_superseder_does_not_hide_exportable_knowledge(tmp_path: Path) -> None:
     repo = HermesRepository(tmp_path / "brain.sqlite3")
     original = _node(repo, "original")
