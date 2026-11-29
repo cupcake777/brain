@@ -32,7 +32,7 @@ if u.scheme not in ('http','https') or (u.scheme=='http' and u.hostname not in (
     raise SystemExit('BRAIN_URL must be an HTTPS origin or loopback HTTP')
 token=Path(os.environ['BRAIN_TOKEN_FILE']).expanduser().read_text().strip()
 if not token:raise SystemExit('Brain token file is empty')
-headers={'Authorization':'Bearer '+token,'User-Agent':'brain-sync/1.4.2'}
+headers={'Authorization':'Bearer '+token,'User-Agent':'brain-sync/1.4.3'}
 ctx=None
 ca=os.environ.get('BRAIN_CA_BUNDLE','')
 if not ca:

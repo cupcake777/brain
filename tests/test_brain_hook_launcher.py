@@ -5,9 +5,12 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "brain-loop" / "scripts"
@@ -154,7 +157,12 @@ def test_hook_captures_into_outbox(monkeypatch, tmp_path):
 
 def test_codex_manifest_uses_own_source_and_bounded_session_end():
     manifest = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text())
-    assert manifest["version"] == "1.4.2"
+    skill = (ROOT / "skills" / "brain-loop" / "SKILL.md").read_text()
+    skill_metadata = yaml.safe_load(skill.split("---", 2)[1])["metadata"]
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", skill_metadata["version"])
+    assert manifest["version"] == skill_metadata["version"]
+    native = yaml.safe_load((ROOT / "plugin.yaml").read_text())
+    assert native["version"] == manifest["version"]
     hooks = json.loads((ROOT / manifest["hooks"]).read_text())["hooks"]
     for event in ("PostToolUse", "PostToolUseFailure"):
         handler = hooks[event][0]["hooks"][0]
@@ -164,6 +172,7 @@ def test_codex_manifest_uses_own_source_and_bounded_session_end():
     assert ending["timeout"] <= 3
     assert ending["command"].endswith(" flush-background")
     claude = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
+    assert claude["version"] == manifest["version"]
     assert claude["hooks"] != manifest["hooks"]
     claude_hooks = json.loads((ROOT / claude["hooks"]).read_text())["hooks"]
     assert claude_hooks["PostToolUse"][0]["hooks"][0]["command"].endswith(" hook claude-code")

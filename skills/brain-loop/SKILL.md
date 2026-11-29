@@ -1,11 +1,11 @@
 ---
 name: brain-loop
 description: "Use when working with Brain shared experience or evidence. Retrieve relevant lessons, report actual outcomes, submit evidence-backed proposals, and keep external literature separate."
-version: 1.4.2
-author: Hermes Agent
 license: MIT
-platforms: [linux, macos, windows]
 metadata:
+  version: "1.4.3"
+  author: Hermes Agent
+  platforms: "linux, macos, windows"
   hermes:
     tags: [brain, shared-experience, feedback, evidence]
 ---
@@ -19,6 +19,12 @@ Brain is curated shared experience, **not** a transcript archive, personal-memor
 **retrieve → apply selectively → verify task → report outcomes → propose a reusable lesson → server reviews/curates → exports inform future work**.
 
 A proposal is a submission, not validated knowledge. Lifecycle stage, confidence and retrieval similarity describe different things; none overrides current evidence. External literature is a separate evidence lane, never a knowledge node by default.
+
+## Read project and learning status
+
+The owner dashboard at `/` and `/projects` assembles captured activity, proposals, curated experience and task feedback automatically. Existing configured hooks supply execution events; installing instructions alone does not enable capture. Continue using real agent/session and project identities rather than creating records just to populate the page. Project progress belongs in activity records, not reusable knowledge proposals.
+
+Treat displayed phases as references derived from observed activity. A tool call or summary does not prove project acceptance, and a failed command alone does not prove a blocked project. Missing acceptance evidence stays unconfirmed. Shared adoption means distinct Agent identities reported use; it does not establish independent verification, a common content version or broader applicability. Follow the linked sources when assessing these claims.
 
 ## Install the Hermes plugin (recommended)
 

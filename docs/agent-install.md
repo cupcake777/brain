@@ -86,7 +86,7 @@ codex plugin remove brain@brain
 codex plugin add brain@brain
 ```
 
-The Codex manifest is version `1.4.2`. Review and trust the **new** hook definition in `/hooks`, then start a new thread. Codex tool events use `agent_id=codex`; the earlier `1.2.0` package mislabeled them `claude-code`. The Codex `SessionEnd` hook has a 3-second limit and starts a detached flush of the durable outbox; check `multi_agent_adapter.py stats` after a real tool call to verify uploads. Existing event labels are not rewritten.
+The Codex manifest is version `1.4.3`. Review and trust the **new** hook definition in `/hooks`, then start a new thread. Codex tool events use `agent_id=codex`; the earlier `1.2.0` package mislabeled them `claude-code`. The Codex `SessionEnd` hook has a 3-second limit and starts a detached flush of the durable outbox; check `multi_agent_adapter.py stats` after a real tool call to verify uploads. Existing event labels are not rewritten.
 
 ### Project activity capture
 
@@ -198,3 +198,21 @@ Configure a stable `BRAIN_SERVER_ID` and the actual `BRAIN_USER_ROOT`; the clien
 Use `retrieve --traffic-kind task|audit|probe|evaluation`. Current clients require a real session ID. Supply `outcome --task-success ... --verification-note ...` after an actual check; `--user-validated` requires actual user validation. `/api/v1/brain/metrics` is an owner-only grouped report, never a computed causal success claim. Old unclassified events remain unknown. MCP supports the same optional fields after reconnecting.
 
 `context-export --output PATH` produces only matching machine-specific experience without writing a retrieval event. Global exports exclude scoped records. Existing native V2 workspace/project authorization remains in force; environment metadata does not grant access.
+
+## Automatic project visibility (1.4.3)
+
+The owner home page and `/projects` now assemble project goals, recent activity,
+Agent participation, related experience and usage feedback from existing records.
+Operators do not need to maintain project cards by hand. Configured capture hooks
+provide execution records; a skill-only installation still requires the manual
+workflow and does not start capture by itself.
+
+Phases are inferred from visible records and show their sources. Summaries do
+not confirm acceptance. Shared adoption records explicit use by multiple Agent
+identities and retains applicability and conflict information. Historical use
+reports do not prove independent validation or use of the same content version.
+The new overview and its JSON/HTML endpoints are owner-only; no new permission or
+schema migration is needed. Update the complete skill package when refreshing
+an existing installation. Hermes, Codex, Claude Code and the skill manifest all
+publish version `1.4.3`; use each client's existing update flow and start a new
+session if its loaded instructions are cached.

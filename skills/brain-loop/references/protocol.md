@@ -88,3 +88,20 @@ retrieval/outcome event. Knowledge-read credentials may retrieve it and fetch
 canonical skill/global export assets; inventory and scope assignment remain
 owner-only. Global projections exclude scoped records. Scope assignment also
 updates linked compatibility records and rebuilds shared projections.
+
+## Owner project overview (1.4.3)
+
+`GET /api/workspace/observatory` returns a read-only projection of projects,
+Agent activity, learning feedback and shared adoption. The corresponding
+`/api/workspace/observatory/view` route renders HTML for the owner UI. Both
+inherit owner authentication; scoped agent credentials do not grant access
+across projects. They are display endpoints, not event submission or progress
+update APIs.
+
+Project identity uses the captured workspace and project together. Phases
+reflect observed records rather than confirmed completion percentages;
+acceptance remains unconfirmed without an acceptance source. Shared adoption
+counts explicit usage reports from distinct Agent identities, not independent
+validation or content-version agreement. Only task-classified traffic feeds
+adoption metrics; historical unknown traffic is reported separately. Reading
+these endpoints creates no retrieval/outcome records or governance transitions.

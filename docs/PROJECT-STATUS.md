@@ -44,7 +44,7 @@ Implemented and verified:
 - gated archive retrieval that requires an empty ordinary search plus an explicit scoped request;
 - reference-only notification events that cannot perform knowledge transitions;
 - schema=1 compatibility, disposable V2 end-to-end coverage, and rollback by disabling V2 while preserving data;
-- portable `skills/brain-loop` 1.4.2 client package and multi-agent adapter;
+- portable `skills/brain-loop` 1.4.3 client package and multi-agent adapter;
 - separate server/home/project provenance and applicability, contextual retrieval/exports and an owner inventory;
 - classified traffic, real session/task attribution, persisted verification notes and owner metrics;
 - shared lexical coverage filtering with all 31 labelled regression checks passing.
@@ -124,3 +124,16 @@ The learning view distinguishes task retrieval requests, returned candidates, fe
 The page polls every 30 seconds, uses a short server cache, preserves local filters and keyboard focus, defers background replacement while the user reads expanded evidence or types, and retains the previous results if refresh fails. Desktop and mobile progressively reveal projects, shared records and activity; search covers every rendered project. The initial HTML remains readable without JavaScript. Owner-only JSON and fragment endpoints inherit existing authentication and scoped-token boundaries. No database schema or governance transition is introduced.
 
 Validation: 798 tests passed, five skipped in the full regression; 56 final affected checks and independent browser fixtures cover data attribution, ambiguous workspaces, classified feedback, stale relations, read-only preservation, old event schemas, owner access, escaping, desktop/mobile/dark layouts, filters, event links, automatic refresh and refresh failure. A read-only production database copy contained 45 observed projects and five execution/task identities; reading its overview preserved the complete SQL dump digest. Operational backups and browser evidence remain outside the repository.
+
+## Skill release alignment (November 29, 2026)
+
+Brain Loop and the Hermes/Codex/Claude plugin manifests publish version 1.4.3.
+The skill and protocol reference describe automatic project visibility, owner
+access, inferred phases and the evidence limits of shared adoption. Existing
+hooks and retrieval/outcome commands remain the data producers; project progress
+is not submitted as reusable knowledge to populate the dashboard. The package
+regression checks version agreement across the skill and all plugin manifests.
+
+Validation of the complete release tree: 799 tests passed, five skipped. Skill
+format validation and shell syntax checks passed. Installation copies are
+compared against the complete canonical package before and after replacement.
