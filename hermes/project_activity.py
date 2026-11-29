@@ -206,7 +206,7 @@ class ProjectActivity:
             params: list[Any] = [project["workspace"], project["project"]]
             # Session identity is scoped by project and host, never globally merged.
             if query:
-                where += " AND instr(lower(COALESCE(action,'')||' '||COALESCE(result,'')||' '||capture),lower(?))>0"
+                where += " AND instr(lower(COALESCE(action,'')||' '||COALESCE(result,'')||' '||capture||' '||id),lower(?))>0"
                 params.append(query)
             if agent:
                 where += " AND agent_id=?"
@@ -261,7 +261,7 @@ def projects_page(projects: list[dict[str, Any]], *, query: str = "") -> str:
     <div class="activity-note">只展示真实采集记录。同名项目按工作区区分；工具完成表示一次操作结束。旧记录可能缺少会话和文件细节。</div><div class="project-grid">{''.join(cards) or empty}</div>''')
 
 
-def project_page(data: dict[str, Any], *, query: str = "", agent: str = "", status: str = "") -> str:
+def project_page(data: dict[str, Any], *, query: str = "", agent: str = "", status: str = "", overview: dict | None = None) -> str:
     p = data["project"]
     # Keep chronological segments intact: an interleaved session may have multiple segments.
     blocks: list[tuple[tuple[str, str], list[dict[str, Any]]]] = []
@@ -279,7 +279,7 @@ def project_page(data: dict[str, Any], *, query: str = "", agent: str = "", stat
             files = "".join(f'<code>{_e(path)}</code>' for path in ev["files"])
             files = f'<div class="event-files">{"写入 / 编辑目标" if ev["file_operation"] == "change" else "涉及文件"}：{files}</div>' if files else ""
             context_note = "" if ev["has_context"] else '<span>旧记录 · 细节未采集</span>'
-            rows.append(f'''<article class="event-row {_e(ev['status'])}"><div class="event-meta">{_time(ev['occurred_at'])}<span>{_e(ev['agent'])}</span><span>{_e(ev['tool'])}</span><span>{badge}</span>{context_note}</div>
+            rows.append(f'''<article class="event-row {_e(ev['status'])}" id="event-{_e(ev['id'])}"><div class="event-meta">{_time(ev['occurred_at'])}<span>{_e(ev['agent'])}</span><span>{_e(ev['tool'])}</span><span>{badge}</span>{context_note}</div>
             <div class="event-summary">{_e(ev['summary'])}</div>{files}<details><summary>查看操作证据</summary><pre>{_e(ev['text'] or ev['command'] or ev['summary'])}</pre><pre>{_e(ev['result'] or '未提供结果正文')}</pre><code class="event-proof">event:{_e(ev['id'])} · revision:{ev['version']} · received:{_e(ev['received_at'])}</code></details></article>''')
         sections.append(f'<section class="session-block"><div class="session-head">{label}<span>{len(events)} 条操作</span></div>{"".join(rows)}</section>')
     agent_options = ''.join(f'<option value="{_e(a)}" {"selected" if a == agent else ""}>{_e(a)}</option>' for a in data["agents"])
@@ -298,8 +298,18 @@ def project_page(data: dict[str, Any], *, query: str = "", agent: str = "", stat
         content = _e(item["text"]) if item else empty
         proof = f'<small>{_e(item["agent"])} · {_time(item["occurred_at"])} · event:{_e(item["id"])}</small>' if item else ""
         highlights.append(f'<section class="project-highlight"><h2>{label}</h2><p>{content}</p>{proof}</section>')
-    overview = '<div class="project-highlights">' + ''.join(highlights) + '</div>'
+    if overview is not None:
+        from .observatory_ui import ASSETS, project_overview
+        project_summary = (ASSETS + '<div class="ob" id="brain-observatory" data-ob-refresh="/api/workspace/observatory/view?mode=project&amp;key='
+            + _e(p['key']) + '"><div class="ob-live"><span class="ob-live-dot"></span><span data-ob-status role="status">自动更新项目状态</span>'
+            + '<button type="button" class="btn" data-ob-refresh-button>刷新</button></div><div data-ob-content>'
+            + project_overview(overview) + '</div></div>')
+        history_start = '<details class="ob-tool-history"' + (' open' if query or agent or status or data['offset'] else '') + '><summary>查看操作明细与会话来源</summary>'
+        history_end = '</details>'
+    else:
+        project_summary = '<div class="project-highlights">' + ''.join(highlights) + '</div>'
+        history_start = history_end = ''
     return _frame(f'''<a href="/projects">← 全部项目</a><header class="activity-head"><div><p class="activity-kicker">{_e(p['workspace'])} · Project history</p><h1>{_e(p['project'])}</h1><p>最近活动 {_time(p['last_seen'])} · {p['session_count']} 个已关联会话 · {p['agent_count']} 个 Agent</p></div><div class="activity-stat">{p['event_count']:,}<small>真实动态记录</small></div></header>
-    <div class="activity-note">按时间记录用户请求、Agent 提供的小结和实际操作。小结是 Agent 的陈述，完成状态仍以操作证据为准；旧版采集没有请求和小结正文。{p['event_count'] - p['context_count']:,} 条历史记录缺少工具上下文。</div>
-    {overview}<form class="activity-filters" method="get"><input aria-label="搜索项目记录" name="q" value="{_e(query)}" placeholder="搜索操作、文件、报错或会话…"><select aria-label="Agent" name="agent"><option value="">全部 Agent</option>{agent_options}</select><select aria-label="操作状态" name="status"><option value="">全部状态</option>{status_options}</select><button type="submit">筛选</button></form>
-    <p>{data['total']:,} 条匹配记录 · 每页 {data['limit']} 条　<label><input style="min-height:auto;min-width:auto" type="checkbox" id="activity-live"> 每 30 秒刷新</label></p>{feed}<nav class="activity-pages" aria-label="时间线分页">{pagination}</nav>''')
+    {project_summary}{history_start}<div class="activity-note">按时间记录用户请求、Agent 提供的小结和实际操作。小结是 Agent 的陈述，完成状态仍以操作证据为准；旧版采集没有请求和小结正文。{p['event_count'] - p['context_count']:,} 条历史记录缺少工具上下文。</div>
+    <form class="activity-filters" method="get"><input aria-label="搜索项目记录" name="q" value="{_e(query)}" placeholder="搜索操作、文件、报错或会话…"><select aria-label="Agent" name="agent"><option value="">全部 Agent</option>{agent_options}</select><select aria-label="操作状态" name="status"><option value="">全部状态</option>{status_options}</select><button type="submit">筛选</button></form>
+    <p>{data['total']:,} 条匹配记录 · 每页 {data['limit']} 条　<label><input style="min-height:auto;min-width:auto" type="checkbox" id="activity-live"> 每 30 秒刷新</label></p>{feed}<nav class="activity-pages" aria-label="时间线分页">{pagination}</nav>{history_end}''')

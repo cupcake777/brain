@@ -12,6 +12,8 @@ from hermes.config import HermesConfig
 from hermes.ingest import IngestionService
 from hermes.proposals import ProposalWriter
 from hermes.repository import HermesRepository
+from hermes.observatory import Observatory
+from hermes.editorial_relations import EditorialRelations
 
 
 def _client(tmp_path: Path, *, auth: bool = False) -> tuple[HermesRepository, TestClient, Any]:
@@ -66,8 +68,8 @@ def test_root_renders_experience_workspace_with_real_counts(tmp_path: Path, monk
     assert 'id="main-content"' in html
     for href in ("/knowledge", "/proposals", "/projects", "/gallery"):
         assert f'href="{href}"' in html
-    assert "把经验用起来" in html
-    assert "<strong>1</strong> 条待整理" in html
+    assert "工作在推进，经验在积累" in html
+    assert "1 条提案在整理流程中" in html
     queue = client.get("/proposals")
     assert proposal_id in queue.text
     assert "Homebase live proposal requires a decision." in queue.text
@@ -419,3 +421,13 @@ def test_opening_requires_auth_when_brain_auth_is_enabled(tmp_path: Path) -> Non
     assert response.headers["location"] == "/login"
 
     assert client.get("/opening/app.js", follow_redirects=False).status_code in (303, 401)
+
+
+def test_homebase_accepts_the_project_observatory_projection(tmp_path: Path) -> None:
+    repo = HermesRepository(tmp_path / "brain.sqlite3")
+    data = Observatory(repo, EditorialRelations(repo), cache_seconds=0).snapshot()
+    html = home_page(node_counts={}, chart_count=0, health_summary={}, observatory=data)
+    assert "工作在推进，经验在积累" in html
+    assert "项目会在工作开始后自动出现" in html
+    assert "当前没有已记录的冲突或过期比较" in html
+    assert "历史内容，先整理清楚再决定" not in html

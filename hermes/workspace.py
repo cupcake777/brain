@@ -56,7 +56,7 @@ JS = '''
 
 def shell(title: str, body: str, *, active: str = "home", pending: int | None = None, extra_js: str = "") -> str:
     nav = []
-    for key, path, label, symbol in [("home", "/", "概览", "home"), ("knowledge", "/knowledge", "经验库", "book"), ("proposals", "/proposals", "待整理", "inbox"), ("projects", "/projects", "工作记录", "activity")]:
+    for key, path, label, symbol in [("home", "/", "项目总览", "home"), ("knowledge", "/knowledge", "经验库", "book"), ("proposals", "/proposals", "待整理", "inbox"), ("projects", "/projects", "项目与动态", "activity")]:
         badge = f'<span class="nav-count">{pending}</span>' if key == "proposals" and pending else ""
         nav.append(f'<a href="{path}" class="{"active" if active == key else ""}" {"aria-current=page" if active == key else ""}>{icon(symbol)}<span>{label}</span>{badge}</a>')
     utilities = ''.join(f'<a href="{path}" class="{"active" if active == key else ""}" {"aria-current=page" if active == key else ""}>{icon(symbol,18)}{label}</a>' for key,path,label,symbol in [("environments","/environments","服务器与目录","globe"),("gallery","/gallery","图表模板","layers"),("settings","/settings","设置","settings")])

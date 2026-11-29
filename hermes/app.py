@@ -42,8 +42,10 @@ from hermes.config import HermesConfig
 from hermes.exporter import ExportCompiler
 from hermes.repository import HermesRepository
 from hermes.status import StatusPublisher
-from hermes.project_activity import ProjectActivity, projects_page, project_page
+from hermes.project_activity import ProjectActivity, project_page
 from hermes.homebase import home_page
+from hermes.observatory import Observatory
+from hermes.observatory_ui import observatory_page, fragments, project_overview
 from hermes.review_notes import ReviewNotes
 from hermes.editorial_relations import EditorialRelations
 from hermes import workspace_relations
@@ -423,17 +425,11 @@ def create_app(
                 result[_experience_topic(_asdict(node))] += 1
         return result
 
+    observatory = Observatory(repo, editorial_relations)
+
     def _render_workbench_page() -> str:
-        """Render the experience workspace using current records and attributed notes."""
-        nodes = [_asdict(n) for n in repo.list_knowledge_nodes(limit=5000) if n.stage != "deprecated"]
-        pending = review_notes.attach("proposal", repo.list_proposals_by_state("pending"))
-        return home_page(
-            node_counts=repo.count_knowledge_nodes_by_stage(), chart_count=0, health_summary={},
-            recent_nodes=review_notes.attach("knowledge", nodes),
-            proposal_counts=repo.counts_by_state(),
-            reviewed_count=sum(bool(p.get("editorial_review")) for p in pending),
-            topic_counts=_experience_topic_counts(),
-        )
+        """Project and learning overview projected from existing owner records."""
+        return home_page(node_counts={}, chart_count=0, health_summary={}, observatory=observatory.snapshot())
 
     @app.get("/", response_class=HTMLResponse, response_model=None)
     def root_redirect(request: Request):
@@ -447,7 +443,28 @@ def create_app(
 
     @app.get("/projects", response_class=HTMLResponse)
     def project_index(q: str = Query(default="", max_length=200)):
-        return projects_page(project_activity.projects(), query=q)
+        return observatory_page(observatory.snapshot(), mode="projects", query=q)
+
+    @app.get("/api/workspace/observatory")
+    def observatory_data(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return observatory.snapshot()
+
+    @app.get("/api/workspace/observatory/view", response_class=HTMLResponse)
+    def observatory_fragment(
+        mode: str = Query(default="home", pattern=r"^(home|projects|project)$"),
+        key: str = Query(default="", max_length=100),
+        q: str = Query(default="", max_length=200),
+    ):
+        data = observatory.snapshot()
+        if mode == "project":
+            project = next((p for p in data["projects"] if p["key"] == key), None)
+            if project is None:
+                raise HTTPException(status_code=404, detail="project not found")
+            body = project_overview(project)
+        else:
+            body = fragments(data, mode=mode, query=q)
+        return HTMLResponse('<div data-ob-content>' + body + '</div>', headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects")
     def project_index_data():
@@ -475,8 +492,9 @@ def create_app(
         status: str = Query(default="", pattern=r"^(|completed|failed|timeout)$"),
         offset: int = Query(default=0, ge=0, le=1000000),
     ):
+        overview = next((p for p in observatory.snapshot()["projects"] if p["key"] == key), None)
         return project_page(_project_timeline(key, q, agent, status, offset),
-                            query=q, agent=agent, status=status)
+                            query=q, agent=agent, status=status, overview=overview)
 
     app.mount("/workspace-assets", StaticFiles(directory=Path(__file__).with_name("workspace_assets")), name="workspace-assets")
 
