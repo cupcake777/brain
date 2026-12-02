@@ -56,7 +56,7 @@ JS = '''
 
 def shell(title: str, body: str, *, active: str = "home", pending: int | None = None, extra_js: str = "") -> str:
     nav = []
-    for key, path, label, symbol in [("home", "/", "项目总览", "home"), ("knowledge", "/knowledge", "经验库", "book"), ("proposals", "/proposals", "待整理", "inbox"), ("projects", "/projects", "项目与动态", "activity")]:
+    for key, path, label, symbol in [("home", "/", "学术工作台", "home"), ("knowledge", "/knowledge", "经验库", "book"), ("proposals", "/proposals", "待整理", "inbox"), ("projects", "/projects", "学术项目", "activity")]:
         badge = f'<span class="nav-count">{pending}</span>' if key == "proposals" and pending else ""
         nav.append(f'<a href="{path}" class="{"active" if active == key else ""}" {"aria-current=page" if active == key else ""}>{icon(symbol)}<span>{label}</span>{badge}</a>')
     utilities = ''.join(f'<a href="{path}" class="{"active" if active == key else ""}" {"aria-current=page" if active == key else ""}>{icon(symbol,18)}{label}</a>' for key,path,label,symbol in [("environments","/environments","服务器与目录","globe"),("gallery","/gallery","图表模板","layers"),("settings","/settings","设置","settings")])
@@ -127,8 +127,11 @@ def proposal_detail(*, proposal: dict, environment: dict | None = None) -> str:
     else:
         review=f'<section class="panel"><h2>{"内容已变，原初审意见需要更新" if proposal.get("review_outdated") else "这条内容还没有初审记录"}</h2><p class="muted">提交者 {e(proposal.get("source_agent"))} 负责记录经验；页面只在存在具名、匹配当前内容的审阅记录时显示“已初审”。</p></section>'
     sections=''.join(f'<details><summary>{label}<small>查看原始内容</small></summary><pre class="raw">{e(proposal.get(key) or "未提供")}</pre></details>' for label,key in [('原始提案','summary'),('发生了什么','observation'),('为什么值得记住','why_it_matters'),('建议写入的经验','suggested_memory'),('适用范围','scope'),('证据与出处','evidence')])
-    env=environment or {};scope=' / '.join(str(env.get(k) or '') for k in ['server_id','user_root','project_root'] if env.get(k)) or str(proposal.get('scope') or '未标明')
+    env=environment or {};scope=' / '.join({'__unresolved__':'主机待确认','__owner_academic__':'我的学术项目偏好'}.get(str(env.get(k)),str(env.get(k) or '')) if k=='server_id' else str(env.get(k) or '') for k in ['server_id','user_root','project_root'] if env.get(k)) or str(proposal.get('scope') or '未标明')
     states={'pending':'尚未入库','approved_db_only':'已存入记忆库','approved_for_export':'已批准同步','rejected':'已拒绝','superseded':'已被替代'}
+    followup = state in {'approved_db_only','approved_for_export'} and ((note or {}).get('disposition') in {'verify','conflict'} or proposal.get('review_outdated') or env.get('server_id')=='__unresolved__')
+    back_url = '/proposals?queue=followup' if followup else '/proposals'
+    back_label = '回到需要复核' if followup else '回到待整理'
     actions=''
     if state in {'pending','approved_db_only'}:
         if state=='pending':actions+=f'<button class="btn primary" data-decision="/api/review/{e(safe_id)}/approve-db-only" data-confirm="批准这条提案仅保存在 Brain 中？">存入记忆库</button>'
@@ -137,7 +140,7 @@ def proposal_detail(*, proposal: dict, environment: dict | None = None) -> str:
 
     from .workspace_relations import relationship_section
     relationships = relationship_section(proposal)
-    body=f'''<a class="text-link" href="/proposals">← 回到待整理</a><header style="margin-top:20px"><h1 class="detail-title">{e(title)}</h1><div class="detail-meta"><span>{e(states.get(state,state))}</span><span>提交者 {e(proposal.get('source_agent'))}</span><span>{e(str(proposal.get('created_at') or '')[:10])}</span></div></header><div class="detail-grid"><div><section class="panel"><h2>这条经验讲什么</h2><p>{e(description_for(proposal))}</p></section>{review}{relationships}{sections}<a class="text-link" href="/review/{e(safe_id)}?view=raw">编辑结构化原文 →</a></div><aside class="detail-aside"><section class="panel"><h3>来源与适用范围</h3><dl><dt>提交者</dt><dd>{e(proposal.get('source_agent'))}</dd><dt>内容初审者</dt><dd>{e(note['reviewer'] if note else '暂无记录')}</dd><dt>适用范围</dt><dd>{e(scope)}</dd><dt>来源主机</dt><dd>{e(proposal.get('source_host'))}</dd><dt>提案编号</dt><dd>{e(pid)}</dd></dl></section><section class="panel detail-actions"><h3>决定是否留下</h3><p class="muted">先阅读初审意见和证据，再决定是否入库。入库与同步到 Agent 是不同操作。</p>{actions}<p id="decision-status" class="status-message" role="status"></p></section></aside></div>'''
+    body=f'''<a class="text-link" href="{back_url}">← {back_label}</a><header style="margin-top:20px"><h1 class="detail-title">{e(title)}</h1><div class="detail-meta"><span>{e(states.get(state,state))}</span><span>提交者 {e(proposal.get('source_agent'))}</span><span>{e(str(proposal.get('created_at') or '')[:10])}</span></div></header><div class="detail-grid"><div><section class="panel"><h2>这条经验讲什么</h2><p>{e(description_for(proposal))}</p></section>{review}{relationships}{sections}<a class="text-link" href="/review/{e(safe_id)}?view=raw">编辑结构化原文 →</a></div><aside class="detail-aside"><section class="panel"><h3>来源与适用范围</h3><dl><dt>提交者</dt><dd>{e(proposal.get('source_agent'))}</dd><dt>内容初审者</dt><dd>{e(note['reviewer'] if note else '暂无记录')}</dd><dt>适用范围</dt><dd>{e(scope)}</dd><dt>来源主机</dt><dd>{e(proposal.get('source_host'))}</dd><dt>提案编号</dt><dd>{e(pid)}</dd></dl></section><section class="panel detail-actions"><h3>决定是否留下</h3><p class="muted">先阅读初审意见和证据，再决定是否入库。入库与同步到 Agent 是不同操作。</p>{actions}<p id="decision-status" class="status-message" role="status"></p></section></aside></div>'''
     return shell('待整理详情',body,active='proposals')
 
 

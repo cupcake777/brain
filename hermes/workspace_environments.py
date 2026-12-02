@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 from .workspace import e, shell, title_for
 
-LABELS={'shared':'共享经验','__unresolved__':'待核实环境','auto-ingest':'导入来源待核实','auto-cron':'自动整理来源','brain-web':'网页提交来源','unknown':'未知来源'}
+LABELS={'__owner_academic__':'我的学术项目偏好','shared':'共享经验','__unresolved__':'待核实环境','auto-ingest':'导入来源待核实','auto-cron':'自动整理来源','brain-web':'网页提交来源','unknown':'未知来源'}
 
 
 def page(report, *, query='', view='scope'):
@@ -37,9 +37,19 @@ def page(report, *, query='', view='scope'):
                 if group_match:query=''
                 content=records(items,kind);query=current_query
                 detail.append(f'<details><summary>{label_text} · {len(items)}</summary><ul>{content}</ul></details>')
-        scope_notice='仅保留记录，环境核实前不用于跨环境检索。' if server=='__unresolved__' else '这组经验不限定服务器。' if server=='shared' and view=='scope' else '来源表示从哪里提交，适用范围另行记录。' if view=='origin' else '仅在记录的服务器及目录范围内适用。'
+        scope_notice='适用于已登记的学术机器及本人账号；具体任务的明确要求优先。' if server=='__owner_academic__' else '仅保留记录，环境核实前不用于跨环境检索。' if server=='__unresolved__' else '这组经验不限定服务器。' if server=='shared' and view=='scope' else '来源表示从哪里提交，适用范围另行记录。' if view=='origin' else '仅在记录的服务器及目录范围内适用。'
         cards.append(f'<section class="panel environment-card"><h2>{e(label)}</h2><p class="env-id">{e(group.get("user_root") or "用户目录未限定")}</p><p class="muted">{e(scope_notice)}</p><div class="record-meta" style="margin-top:14px"><span>{len(knowledge)} 条在用经验</span><span>{len(proposals)} 条提案</span></div>{"".join(detail)}</section>')
+    registry_cards=[]
+    for machine in report.get('registered_machines',[]):
+        if query.strip() and query.strip().casefold() not in str(machine).casefold():continue
+        aliases='、'.join(machine.get('aliases',[])) or '未设置'
+        machine_label = {"hpc":"Slurm 集群","server":"独立服务器","vps":"个人 VPS"}[machine["kind"]]
+        registry_cards.append(f'<section class="panel env-card"><div class="panel-title"><h2>{e(machine["display_name"])}</h2><span class="tag">{machine_label}</span></div><p>{e(machine["purpose"])}</p><code class="env-root">{e(machine["user_root"])}</code><p class="muted">别名：{e(aliases)}</p><p class="muted">历史提及：{int(machine["proposal_count"])} 条提案 · {int(machine["knowledge_count"])} 条在用经验</p><p class="subtle-note">位置已登记 · 会话接入单独判断</p></section>')
+    unknown=report.get('unidentified_personal_vps',{})
+    if (unknown.get('proposals') or unknown.get('knowledge')) and (not query.strip() or any(word in query.casefold() for word in ('vps','root','待确认'))):
+        registry_cards.append(f'<section class="panel env-card"><h2>个人 VPS · 具体主机待确认</h2><code class="env-root">/root</code><p class="muted">{int(unknown.get("proposals",0))} 条提案 · {int(unknown.get("knowledge",0))} 条在用经验</p><p class="subtle-note">这些记录出现 /root 或旧 VPS 标签，尚未对应到具体机器。</p></section>')
+    registry_html=('<section aria-label="存储位置登记"><div class="section-head"><h2>存储位置登记</h2></div><p class="subtle-note">名称、用途和用户目录由所有者确认；历史归类按记录提及的主机与路径统计。登记记录不代表已接入采集。</p><div class="surface-grid">'+''.join(registry_cards)+'</div></section>') if registry_cards else ''
     query_url=quote(query,safe='')
     tabs=f'<nav class="pills" aria-label="环境视图"><a class="pill {"active" if view=="scope" else ""}" href="/environments?view=scope&q={query_url}">按适用范围</a><a class="pill {"active" if view=="origin" else ""}" href="/environments?view=origin&q={query_url}">按提交来源</a></nav>'
-    body=f'''<header class="page-head"><div><p class="eyebrow">经验的上下文</p><h1>服务器与目录</h1><p>看清一条经验适用在哪里，也能追溯它从哪里提交。</p></div></header><form class="search environment-search" role="search" method="get"><input type="hidden" name="view" value="{e(view)}"><input type="search" name="q" value="{e(query)}" aria-label="搜索服务器与经验" placeholder="搜索服务器、目录或中文经验"><button>搜索</button></form>{tabs}<p class="subtle-note">适用范围决定何时使用；提交来源只用于追溯。没有确认归属的环境规则会单独列出。</p><div class="surface-grid">{"".join(cards) or '<div class="empty">没有匹配的服务器或经验。</div>'}</div>'''
+    body=f'''<header class="page-head"><div><p class="eyebrow">经验的上下文</p><h1>服务器与目录</h1><p>看清一条经验适用在哪里，也能追溯它从哪里提交。</p></div></header><form class="search environment-search" role="search" method="get"><input type="hidden" name="view" value="{e(view)}"><input type="search" name="q" value="{e(query)}" aria-label="搜索服务器与经验" placeholder="搜索服务器、目录或中文经验"><button>搜索</button></form>{registry_html}{tabs}<p class="subtle-note">适用范围决定何时使用；提交来源只用于追溯。没有确认归属的环境规则会单独列出。</p><div class="surface-grid">{"".join(cards) or '<div class="empty">没有匹配的服务器或经验。</div>'}</div>'''
     return shell('服务器与目录',body,active='environments')

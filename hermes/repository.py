@@ -122,6 +122,11 @@ class HermesRepository:
         with self._connect() as connection:
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS brain_deleted_entities (
+                    entity_type TEXT NOT NULL CHECK(entity_type IN ('proposal','knowledge')),
+                    entity_id TEXT NOT NULL, reason TEXT NOT NULL, deleted_at TEXT NOT NULL,
+                    PRIMARY KEY(entity_type,entity_id)
+                );
                 CREATE TABLE IF NOT EXISTS proposals (
                     proposal_id TEXT PRIMARY KEY,
                     source_agent TEXT NOT NULL,
@@ -257,6 +262,18 @@ class HermesRepository:
                 """
 
             )
+            connection.executescript("""
+                CREATE TRIGGER IF NOT EXISTS brain_keep_deleted_proposals
+                BEFORE INSERT ON proposals WHEN EXISTS (
+                    SELECT 1 FROM brain_deleted_entities
+                    WHERE entity_type='proposal' AND entity_id=NEW.proposal_id
+                ) BEGIN SELECT RAISE(ABORT,'proposal was explicitly deleted'); END;
+                CREATE TRIGGER IF NOT EXISTS brain_keep_deleted_knowledge
+                BEFORE INSERT ON knowledge_nodes WHEN EXISTS (
+                    SELECT 1 FROM brain_deleted_entities
+                    WHERE entity_type='knowledge' AND entity_id=NEW.id
+                ) BEGIN SELECT RAISE(ABORT,'knowledge was explicitly deleted'); END;
+            """)
             # -- V3 tables: observations, memory_edges, retrieval_log, outcome_log --
             connection.executescript(
                 """
@@ -381,6 +398,11 @@ class HermesRepository:
         "reviewer_priority", "retrieval_count_30d", "inserted_at",
     })
 
+    def is_entity_deleted(self, entity_type: str, entity_id: str) -> bool:
+        with self._connect() as connection:
+            return connection.execute("SELECT 1 FROM brain_deleted_entities WHERE entity_type=? AND entity_id=?",
+                                      (entity_type, entity_id)).fetchone() is not None
+
     def insert_proposal(self, record: dict[str, str | int | float | None]) -> None:
         payload = {k: v for k, v in record.items() if k in self._ALLOWED_COLUMNS}
         if not payload:
@@ -389,6 +411,9 @@ class HermesRepository:
         columns = ", ".join(payload)
         placeholders = ", ".join("?" for _ in payload)
         with self._connect() as connection:
+            if connection.execute("SELECT 1 FROM brain_deleted_entities WHERE entity_type='proposal' AND entity_id=?",
+                                  (str(payload.get('proposal_id') or ''),)).fetchone():
+                raise ValueError("proposal was explicitly deleted")
             connection.execute(
                 f"INSERT INTO proposals ({columns}) VALUES ({placeholders})",
                 tuple(payload.values()),
@@ -893,6 +918,9 @@ class HermesRepository:
         columns = ", ".join(payload)
         placeholders = ", ".join("?" for _ in payload)
         with self._connect() as connection:
+            if connection.execute("SELECT 1 FROM brain_deleted_entities WHERE entity_type='knowledge' AND entity_id=?",
+                                  (node.id,)).fetchone():
+                raise ValueError("knowledge was explicitly deleted")
             connection.execute(
                 f"INSERT INTO knowledge_nodes ({columns}) VALUES ({placeholders})",
                 tuple(payload.values()),
@@ -1187,7 +1215,8 @@ class HermesRepository:
         filters = ["ee.entity_type = 'knowledge'", "ee.status = 'ready'", "kn.stage IN ('canonized', 'verified', 'refined')"]
         params: list[object] = []
         from hermes.environment_scope import eligibility_sql
-        scope_sql, scope_params = eligibility_sql(environment=environment)
+        with self._connect() as scope_connection:
+            scope_sql, scope_params = eligibility_sql(environment=environment,connection=scope_connection)
         filters.append(scope_sql)
         params.extend(scope_params)
         if category:
@@ -1350,7 +1379,8 @@ class HermesRepository:
         filters = ["kn.stage IN ('canonized', 'verified', 'refined')"]
         filter_params: list[object] = []
         from hermes.environment_scope import eligibility_sql
-        scope_sql, scope_params = eligibility_sql(environment=environment)
+        with self._connect() as scope_connection:
+            scope_sql, scope_params = eligibility_sql(environment=environment,connection=scope_connection)
         filters.append(scope_sql)
         filter_params.extend(scope_params)
         if category:
@@ -1697,6 +1727,8 @@ class HermesRepository:
         with self._connect() as connection:
             from hermes.environment_scope import SCHEMA
             connection.executescript(SCHEMA)
+            from hermes.environment_registry import migrate_machine_kinds
+            migrate_machine_kinds(connection)
             from hermes.feedback_attribution import REQUEST_SCHEMA
             connection.executescript(REQUEST_SCHEMA)
             for sql in self._STAGE1_MIGRATIONS:

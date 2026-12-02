@@ -64,12 +64,14 @@ def test_root_renders_experience_workspace_with_real_counts(tmp_path: Path, monk
 
     assert response.status_code == 200
     html = response.text
-    assert "<title>概览 · Brain</title>" in html
+    assert "<title>学术工作台 · Brain</title>" in html
     assert 'id="main-content"' in html
     for href in ("/knowledge", "/proposals", "/projects", "/gallery"):
         assert f'href="{href}"' in html
-    assert "工作在推进，经验在积累" in html
-    assert "1 条提案在整理流程中" in html
+    assert "学术项目，从这里开始" in html
+    assert "In → Op → Out" in html
+    assert "数据与脚本位置" in html
+    assert "尚未登记位置" in html
     queue = client.get("/proposals")
     assert proposal_id in queue.text
     assert "Homebase live proposal requires a decision." in queue.text

@@ -126,3 +126,66 @@ def test_review_summary_requires_owner_auth(tmp_path):
     client = TestClient(create_app(repo=repo, sync_root=config.sync_root, config=config))
     assert client.get('/api/workspace/reviews').status_code == 401
     assert client.get('/api/workspace/reviews', headers={'Authorization': 'Bearer owner-token'}).status_code == 200
+
+
+def test_followup_queue_includes_approved_evidence_gaps_without_changing_approval(setup_workspace):
+    repo, notes, client, _ = setup_workspace
+    record(notes, repo.get_proposal('p1'), disposition='verify',
+           reasoning='原始证据缺少可定位的出处。', next_step='补充可追溯的任务日志。')
+    with repo._connect() as conn:
+        conn.execute("UPDATE proposals SET state='approved_for_export' WHERE proposal_id='p1'")
+    pending = client.get('/proposals').text
+    assert '/review/p1' not in pending
+    assert '需要复核' in pending and 'queue=followup' in pending
+    page = client.get('/proposals?queue=followup&view=list').text
+    assert '/review/p1' in page
+    assert '已批准同步' in page and '需要补证' in page
+    assert '补充可追溯的任务日志' in page
+    assert 'name="queue" value="followup"' in page
+    assert 'queue=followup' in page
+    assert '/review/p1' in client.get('/proposals?queue=followup&bucket=verify&q=调度').text
+    assert repo.get_proposal('p1')['state'] == 'approved_for_export'
+    repo.retire_proposal_knowledge('p1', 'Superseded during an earlier review.')
+    assert '/review/p1' not in client.get('/proposals?queue=followup').text
+
+
+def test_followup_queue_exposes_unresolved_scope_and_stale_reviews(setup_workspace):
+    repo, notes, client, _ = setup_workspace
+    record(notes, repo.get_proposal('p1'))
+    with repo._connect() as conn:
+        conn.execute("UPDATE proposals SET state='approved_db_only' WHERE proposal_id='p1'")
+        assign(conn, 'proposal', 'p1', {'server_id': '__unresolved__'})
+    page = client.get('/proposals?queue=followup').text
+    assert '/review/p1' in page
+    assert '主机或项目范围待确认' in page
+    assert '内容已变，需重新审阅' in page
+    assert '请确认这条经验属于哪台主机' in page
+    assert '任务重跑前看调度日志' not in page  # A stale title is never reused.
+    with repo._connect() as conn:
+        conn.execute("UPDATE proposals SET state='rejected' WHERE proposal_id='p1'")
+    assert '/review/p1' not in client.get('/proposals?queue=followup').text
+
+
+def test_followup_queue_does_not_revive_deprecated_linked_knowledge(setup_workspace):
+    repo, notes, client, node_id = setup_workspace
+    record(notes, repo.get_proposal('p1'), disposition='conflict')
+    with repo._connect() as conn:
+        conn.execute("UPDATE proposals SET state='approved_db_only' WHERE proposal_id='p1'")
+        conn.execute("UPDATE knowledge_nodes SET stage='deprecated' WHERE id=?", (node_id,))
+    repo.link_proposal_knowledge('p1', node_id, action='test')
+    assert '/review/p1' not in client.get('/proposals?queue=followup').text
+
+
+def test_followup_and_detail_include_linked_knowledge_scope(setup_workspace):
+    repo, notes, client, node_id = setup_workspace
+    record(notes, repo.get_proposal('p1'))
+    with repo._connect() as conn:
+        conn.execute("UPDATE proposals SET state='approved_db_only' WHERE proposal_id='p1'")
+        conn.execute("UPDATE knowledge_nodes SET stage='refined' WHERE id=?", (node_id,))
+        assign(conn, 'knowledge', node_id, {'server_id': '__unresolved__'})
+    repo.link_proposal_knowledge('p1', node_id, action='test')
+    assert '/review/p1' in client.get('/proposals?queue=followup').text
+    detail = client.get('/review/p1').text
+    assert '主机待确认' in detail
+    assert 'href="/proposals?queue=followup"' in detail
+    assert repo.get_proposal('p1')['state'] == 'approved_db_only'

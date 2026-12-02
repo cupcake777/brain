@@ -17,7 +17,7 @@ def retrieve(store,principal,query,*,candidate_limit=3,limit=10,directives=None,
     ranked=[]
     from hermes.environment_scope import get_scope, scope_matches
     for row in store.list_current(principal):
-        if not scope_matches(get_scope(store.conn,'knowledge',row['id']),environment):continue
+        if not scope_matches(get_scope(store.conn,'knowledge',row['id']),environment,connection=store.conn):continue
         state=row['state']
         if state not in ('candidate','formal'): continue
         if row['kind']=='directive':

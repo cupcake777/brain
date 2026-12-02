@@ -44,6 +44,8 @@ from hermes.repository import HermesRepository
 from hermes.status import StatusPublisher
 from hermes.project_activity import ProjectActivity, project_page
 from hermes.homebase import home_page
+from hermes.academic import AcademicProjects
+from hermes import academic_ui
 from hermes.observatory import Observatory
 from hermes.observatory_ui import observatory_page, fragments, project_overview
 from hermes.review_notes import ReviewNotes
@@ -426,24 +428,76 @@ def create_app(
         return result
 
     observatory = Observatory(repo, editorial_relations)
+    academic = AcademicProjects(repo.db_path)
+    academic.initialize()
 
-    def _render_workbench_page() -> str:
-        """Project and learning overview projected from existing owner records."""
-        return home_page(node_counts={}, chart_count=0, health_summary={}, observatory=observatory.snapshot())
+    def _render_workbench_page(view="academic") -> str:
+        if view == "all":
+            return home_page(node_counts={}, chart_count=0, health_summary={}, observatory=observatory.snapshot())
+        return academic_ui.index_page(academic.snapshot())
 
     @app.get("/", response_class=HTMLResponse, response_model=None)
-    def root_redirect(request: Request):
+    def root_redirect(request: Request, view: str = Query(default="academic", pattern=r"^(academic|all)$")):
         if auth_enabled and not _has_valid_cookie(request):
             return RedirectResponse("/login", status_code=303)
-        return _render_workbench_page()
+        return _render_workbench_page(view)
 
     # Operator pages inherit the owner cookie / bearer middleware. Agent-scoped
     # tokens are intentionally not granted this cross-project listing.
     project_activity = ProjectActivity(config.db_path)
 
     @app.get("/projects", response_class=HTMLResponse)
-    def project_index(q: str = Query(default="", max_length=200)):
-        return observatory_page(observatory.snapshot(), mode="projects", query=q)
+    def project_index(q: str = Query(default="", max_length=200),
+                      machine: str = Query(default="", max_length=128),
+                      view: str = Query(default="academic", pattern=r"^(academic|all)$")):
+        if view == "all":
+            return observatory_page(observatory.snapshot(), mode="projects", query=q)
+        return academic_ui.index_page(academic.snapshot(), machine=machine, mode="projects", query=q)
+
+    @app.get("/locations", response_class=HTMLResponse)
+    def academic_locations(q: str = Query(default="", max_length=200)):
+        from hermes.academic import StorageLocations
+        return academic_ui.locations_page(StorageLocations(repo.db_path).snapshot(), query=q)
+
+    @app.get("/api/workspace/academic")
+    def academic_data(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return academic.snapshot()
+
+    @app.get("/academic/projects/{key}", response_class=HTMLResponse)
+    def academic_project(key: str, saved: str = ""):
+        project = academic.project(key)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return academic_ui.project_page(project, message="已保存，原始依据与旧版记录继续保留。" if saved == "1" else "")
+
+    @app.get("/academic/projects/{key}/evidence/{identity}/{version}", response_class=HTMLResponse)
+    def academic_evidence(key: str, identity: str, version: int):
+        event = academic.evidence(key, identity, version)
+        if event is None:
+            raise HTTPException(status_code=404, detail="evidence not found in project")
+        return academic_ui.evidence_page(academic.project(key), event)
+
+    @app.post("/academic/projects/{key}/steps", response_class=HTMLResponse)
+    def academic_save_step(key: str, title: str = Form(..., max_length=160),
+                           input_text: str = Form(default="", max_length=4000),
+                           operation_text: str = Form(default="", max_length=4000),
+                           output_text: str = Form(default="", max_length=4000),
+                           version_note: str = Form(default="", max_length=4000),
+                           note: str = Form(default="", max_length=4000),
+                           replaces: str = Form(default="", max_length=128),
+                           state: str = Form(default="draft", max_length=20)):
+        if academic.project(key) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        try:
+            academic.save_step(key, title=title, input_text=input_text, operation_text=operation_text,
+                               output_text=output_text, version_note=version_note, note=note,
+                               state=state, replaces=replaces or None)
+        except ValueError as exc:
+            return HTMLResponse(academic_ui.project_page(academic.project(key), message=str(exc),
+                unsaved=dict(id=replaces, title=title, input_text=input_text, operation_text=operation_text,
+                             output_text=output_text, version_note=version_note, note=note)), status_code=422)
+        return RedirectResponse(f"/academic/projects/{key}?saved=1", status_code=303)
 
     @app.get("/api/workspace/observatory")
     def observatory_data(response: Response):
@@ -503,10 +557,10 @@ def create_app(
         app.mount("/opening", StaticFiles(directory=opening_dir, html=True), name="opening")
 
     @app.get("/overview", response_class=HTMLResponse, response_model=None)
-    def overview_page(request: Request):
+    def overview_page(request: Request, view: str = Query(default="academic", pattern=r"^(academic|all)$")):
         if auth_enabled and not _has_valid_cookie(request):
             return RedirectResponse("/login", status_code=303)
-        return _render_workbench_page()
+        return _render_workbench_page(view)
 
     @app.get("/design/cassette", response_class=HTMLResponse, response_model=None)
     def cassette_design_page(request: Request) -> str | RedirectResponse:
@@ -1403,6 +1457,14 @@ def create_app(
         from hermes.environment_scope import get_scope
         with repo._connect() as connection:
             environment = get_scope(connection, "proposal", proposal_id)
+            if not environment["server_id"]:
+                linked = connection.execute(
+                    "SELECT knowledge_id FROM proposal_knowledge_links WHERE proposal_id=?", (proposal_id,)
+                ).fetchone()
+                if linked:
+                    inherited = get_scope(connection, "knowledge", linked["knowledge_id"])
+                    if inherited["server_id"]:
+                        environment = inherited
         return experience_ui.proposal_detail(proposal=proposal, environment=environment)
 
     # ------------------------------------------------------------------
@@ -1763,20 +1825,50 @@ def create_app(
         topic: str = Query(default="", max_length=100),
         view: str = Query(default="topics", pattern="^(topics|list)$"),
         page: int = Query(default=1, ge=1),
+        queue: str = Query(default="pending", pattern="^(pending|followup)$"),
     ) -> str:
         if tab not in {"inbox", "v2", "flow", "review", "knowledge"}:
             tab = "inbox"
         if tab == "inbox":
             snapshot = editorial_relations.snapshot()
-            items = editorial_relations.decorate(snapshot, "proposal", repo.list_proposals_by_state("pending"))
+            all_items = editorial_relations.decorate(snapshot, "proposal", repo.list_proposals_ordered())
+            pending_items = [p for p in all_items if p["state"] == "pending"]
+            with repo._connect() as connection:
+                retired = {r[0] for r in connection.execute("SELECT proposal_id FROM proposal_knowledge_retirements")}
+                inactive = {r[0] for r in connection.execute(
+                    "SELECT l.proposal_id FROM proposal_knowledge_links l JOIN knowledge_nodes k ON k.id=l.knowledge_id "
+                    "WHERE k.stage NOT IN ('canonized','verified','refined')"
+                )}
+                unresolved = {r[0] for r in connection.execute(
+                    "SELECT entity_id FROM brain_environment_scopes WHERE entity_type='proposal' AND server_id='__unresolved__' "
+                    "UNION SELECT l.proposal_id FROM proposal_knowledge_links l JOIN brain_environment_scopes s "
+                    "ON s.entity_type='knowledge' AND s.entity_id=l.knowledge_id WHERE s.server_id='__unresolved__'"
+                )}
+            followup = []
+            for item in all_items:
+                pid = item["proposal_id"]
+                if item["state"] not in {"pending", "approved_db_only", "approved_for_export"} or pid in retired or pid in inactive:
+                    continue
+                reasons = []
+                note = item.get("editorial_review") or {}
+                if note.get("disposition") in {"verify", "conflict"}:
+                    reasons.append("需要补证" if note["disposition"] == "verify" else "有冲突待核对")
+                if item.get("review_outdated"):
+                    reasons.append("内容已变，需重新审阅")
+                if pid in unresolved:
+                    reasons.append("主机或项目范围待确认")
+                if reasons:
+                    item["attention_reasons"] = reasons
+                    followup.append(item)
+            items = followup if queue == "followup" else pending_items
             v2 = []
-            if config.brain_v2_enabled:
+            if config.brain_v2_enabled and queue == "pending":
                 store = _v2_ui_store(request)
                 try:
                     v2 = [p for p in store.list_current_proposals() if p["workflow_state"] not in {"accepted", "rejected"}]
                 finally:
                     store.close()
-            return workspace_relations.proposal_queue(proposals=items, counts=repo.counts_by_state(), query=q, bucket=bucket, page=page, v2=v2, topic=topic, view=view, stale_relations=snapshot["stale"])
+            return workspace_relations.proposal_queue(proposals=items, counts=repo.counts_by_state(), query=q, bucket=bucket, page=page, v2=v2, topic=topic, view=view, stale_relations=snapshot["stale"], queue=queue, followup_count=len(followup))
         if tab == "v2" and config.brain_v2_enabled:
             return v2_proposal_queue(request)
         if tab == "review":
@@ -3085,7 +3177,7 @@ def create_app(
     # ------------------------------------------------------------------
     # Portable Brain loop protocol + installable skill package
     # ------------------------------------------------------------------
-    register_brain_protocol_routes(app, repo=repo, sync_root=sync_root)
+    register_brain_protocol_routes(app, repo=repo, sync_root=sync_root, scoped_registry=scoped_registry)
     register_source_protocol_routes(app, config=config, session_cookie_value=_make_cookie_value(), scoped_registry=scoped_registry)
 
     # ------------------------------------------------------------------

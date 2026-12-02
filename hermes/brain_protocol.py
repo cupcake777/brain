@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 from hermes.lane import assign_lane, lane_text
@@ -36,6 +36,7 @@ def register_brain_protocol_routes(
     repo: HermesRepository,
     sync_root: Path,
     skill_root: Path | None = None,
+    scoped_registry=None,
 ) -> None:
     """Register the stable HTTP surface consumed by the portable brain-loop skill."""
 
@@ -122,14 +123,14 @@ def register_brain_protocol_routes(
         with repo._connect() as connection:
             nodes=[n for n in nodes if n.stage in ('canonized','verified','refined') and
                    get_scope(connection,'knowledge',n.id)['server_id'] and
-                   scope_matches(get_scope(connection,'knowledge',n.id),current)]
+                   scope_matches(get_scope(connection,'knowledge',n.id),current,connection=connection)]
         markdown='# Brain context: '+current['server_id']+' '+current['user_root']+'\n\n'
         markdown+='Historical experience; check current applicability before applying.\n\n'
         markdown+='\n\n'.join('## '+n.summary+'\n\n'+n.content for n in nodes)
         return {'schema':1,'environment':current,'node_ids':[n.id for n in nodes],'markdown':markdown}
 
     @app.post("/api/v1/brain/retrieve")
-    async def brain_protocol_retrieve(body: dict[str, Any]) -> dict[str, object]:
+    async def brain_protocol_retrieve(body: dict[str, Any], request: Request) -> dict[str, object]:
         query = _text(body.get("query"), field="query", maximum=1000, required=True)
         agent = _text(body.get("agent", "portable-agent"), field="agent", maximum=120) or "portable-agent"
         host = _text(body.get("host_hash", "unknown"), field="host_hash", maximum=128) or "unknown"
@@ -149,11 +150,18 @@ def register_brain_protocol_routes(
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="limit must be an integer")
 
+        # Remote addresses are owner memory, independent of the agent's current
+        # execution host. Project-scoped tokens do not grant this owner-wide index.
+        from hermes.academic import StorageLocations
+        locations = []
+        if scoped_registry is None or scoped_registry.record_for_request(request) is None:
+            locations = StorageLocations(repo.db_path).search(query, limit=min(3, limit))
+
         event = repo.record_retrieval_for_query(
             query,
             agent=agent,
             host=host,
-            limit=limit,
+            limit=0 if locations and StorageLocations.is_lookup(query) else limit,
             category=category,
             domain=domain,
             session_id=session_id,
@@ -181,6 +189,7 @@ def register_brain_protocol_routes(
         ]
         return {
             "schema": 1,
+            "locations": locations,
             "retrieval_id": event["event_id"],
             "query": query,
             "results": results,

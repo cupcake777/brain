@@ -50,6 +50,8 @@ class IngestionService:
             raise ValueError(f"invalid proposal: {rejected_path}") from exc
 
         proposal_id = str(front_matter["proposal_id"])
+        if self.repo.is_entity_deleted('proposal', proposal_id):
+            return IngestOutcome(proposal_id=proposal_id, route='deleted')
         if self.repo.has_proposal(proposal_id):
             stored = self.repo.get_proposal(proposal_id)
             return IngestOutcome(proposal_id=proposal_id, route=str(stored["state"]))

@@ -47,7 +47,7 @@ logger = logging.getLogger("brain-proposal-mcp")
 TOOLS = [
     Tool(
         name="retrieve_knowledge",
-        description="Retrieve relevant Brain knowledge for a concrete task and return literal retrieval/node IDs for later outcome reporting.",
+        description="Retrieve relevant Brain knowledge with literal retrieval/node IDs for outcome reporting. Also returns matching owner data/script locations across hosts; location-only hits need no outcome.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -203,11 +203,13 @@ async def _execute_tool(repo: HermesRepository, name: str, arguments: dict) -> l
         traffic_kind, task_id = validate_provenance(
             arguments.get("traffic_kind", "unknown"), arguments.get("task_id", ""), session_id,
         )
+        from hermes.academic import StorageLocations
+        locations = StorageLocations(repo.db_path).search(query, limit=min(3, limit))
         event = repo.record_retrieval_for_query(
             query,
             agent=agent,
             host=str(arguments.get("host_id") or "control-plane")[:128],
-            limit=limit,
+            limit=0 if locations and StorageLocations.is_lookup(query) else limit,
             category=str(arguments.get("category") or "").strip() or None,
             domain=str(arguments.get("domain") or "").strip() or None,
             session_id=session_id,
@@ -235,6 +237,7 @@ async def _execute_tool(repo: HermesRepository, name: str, arguments: dict) -> l
         ]
         payload = {
             "schema": 1,
+            "locations": locations,
             "retrieval_id": event["event_id"],
             "query": query,
             "results": results,

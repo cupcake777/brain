@@ -3,6 +3,8 @@ from __future__ import annotations
 import html
 from pathlib import PurePosixPath, PureWindowsPath
 
+ACADEMIC_OWNER_SCOPE = "__owner_academic__"
+
 SCHEMA = """CREATE TABLE IF NOT EXISTS brain_environment_scopes (
  entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
  server_id TEXT NOT NULL DEFAULT '', user_root TEXT NOT NULL DEFAULT '',
@@ -14,6 +16,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS brain_environment_scopes (
  entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, server_id TEXT NOT NULL,
  user_root TEXT NOT NULL DEFAULT '', project_root TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(entity_type,entity_id));"""
+
+from .environment_registry import SCHEMA as REGISTRY_SCHEMA
+SCHEMA += REGISTRY_SCHEMA
 
 
 def context(value=None):
@@ -36,27 +41,50 @@ def context(value=None):
                     raise ValueError(f'environment {key} must be an absolute normalized path')
                 item=str(PurePosixPath(item))
         result[key]=item
+    if result['server_id'] == ACADEMIC_OWNER_SCOPE and (result['user_root'] or result['project_root']):
+        raise ValueError('academic owner scope uses the registered account catalog')
     if (result['user_root'] or result['project_root']) and not result['server_id']:
         raise ValueError('environment server_id is required with directory scope')
     return result
 
 
-def scope_matches(scope,current=None):
-    current=context(current)
+def scope_matches(scope,current=None,*,connection=None):
+    if connection is not None:
+        from .environment_registry import resolve_context
+        current=resolve_context(connection,current)
+    else:
+        current=context(current)
     if not scope or not scope.get('server_id'): return True
+    if scope['server_id'] == ACADEMIC_OWNER_SCOPE:
+        if connection is None or not _has_machine_registry(connection):
+            return False
+        return bool(connection.execute("SELECT 1 FROM brain_machine_registry WHERE kind IN ('hpc','server') AND machine_id=? AND user_root=?",
+                                       (current['server_id'], current['user_root'])).fetchone())
     if scope['server_id']!=current['server_id']:return False
     if scope.get('user_root') and scope['user_root']!=current['user_root']:return False
     root=scope.get('project_root','')
     return not root or current['project_root']==root or current['project_root'].startswith(root.rstrip('/')+'/')
 
 
-def eligibility_sql(alias='kn',environment=None):
-    current=context(environment)
+def eligibility_sql(alias='kn',environment=None,*,connection=None):
+    if connection is not None:
+        from .environment_registry import resolve_context
+        current=resolve_context(connection,environment)
+    else:
+        current=context(environment)
+    matches="""s.server_id=? AND s.server_id<>'__owner_academic__' AND (s.user_root='' OR s.user_root=?) AND
+ (s.project_root='' OR s.project_root=? OR substr(?,1,length(rtrim(s.project_root,'/'))+1)=rtrim(s.project_root,'/')||'/')"""
+    params=[current['server_id'],current['user_root'],current['project_root'],current['project_root']]
+    if connection is not None and _has_machine_registry(connection):
+        matches=f"({matches}) OR (s.server_id=? AND EXISTS (SELECT 1 FROM brain_machine_registry m WHERE m.kind IN ('hpc','server') AND m.machine_id=? AND m.user_root=?))"
+        params.extend([ACADEMIC_OWNER_SCOPE,current['server_id'],current['user_root']])
     clause=f"""NOT EXISTS (SELECT 1 FROM brain_environment_scopes s
- WHERE s.entity_type='knowledge' AND s.entity_id={alias}.id AND s.server_id<>'' AND NOT (
- s.server_id=? AND (s.user_root='' OR s.user_root=?) AND
- (s.project_root='' OR s.project_root=? OR substr(?,1,length(rtrim(s.project_root,'/'))+1)=rtrim(s.project_root,'/')||'/')))"""
-    return clause,[current['server_id'],current['user_root'],current['project_root'],current['project_root']]
+ WHERE s.entity_type='knowledge' AND s.entity_id={alias}.id AND s.server_id<>'' AND NOT ({matches}))"""
+    return clause,params
+
+
+def _has_machine_registry(connection):
+    return bool(connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='brain_machine_registry'").fetchone())
 
 
 def get_scope(connection,entity_type,entity_id):
@@ -67,7 +95,8 @@ def get_scope(connection,entity_type,entity_id):
 
 def assign(connection,entity_type,entity_id,environment,attribution='explicit'):
     if entity_type not in ('knowledge','proposal'):raise ValueError('invalid scoped entity')
-    value=context(environment)
+    from .environment_registry import resolve_context
+    value=resolve_context(connection,environment)
     connection.execute('INSERT INTO brain_environment_scopes VALUES (?,?,?,?,?,?) '
       'ON CONFLICT(entity_type,entity_id) DO UPDATE SET server_id=excluded.server_id,user_root=excluded.user_root,project_root=excluded.project_root,attribution=excluded.attribution',
       (entity_type,entity_id,value['server_id'],value['user_root'],value['project_root'],attribution))
@@ -121,7 +150,8 @@ def inventory(connection):
         node=dict(node);key=(node['server_id'] or 'shared',node['user_root'])
         bucket=applicability.setdefault(key,{'server_id':key[0],'user_root':key[1],'proposals':[],'knowledge':[]})
         bucket['knowledge'].append(node)
-    return {'schema':1,'groups':list(groups.values()),'knowledge_groups':knowledge,
+    from .environment_registry import classification_inventory
+    return {**classification_inventory(connection),'schema':1,'groups':list(groups.values()),'knowledge_groups':knowledge,
       'applicability_groups':list(applicability.values()),
       'semantics':'Groups show origin server/user; environment is applicability. Unresolved scopes are withheld from retrieval.'}
 
