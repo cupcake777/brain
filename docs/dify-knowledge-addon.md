@@ -18,7 +18,7 @@ All paths are operator-owned and may be absolute or relative to the service work
 
 Daily checks and increments are transactional. Actual dispatch attempts include failed calls and are not refunded; auth/input/config/queue refusals do not consume the budget. Restart does not reset it. Local failure must fail closed. Each process admits at most two concurrent requests; the daily budget is shared, but the concurrency cap is per process. No automatic retries or query/excerpt persistence. Logs contain alias, elapsed time, count, HTTP status and sanitized error category only.
 
-Initial deployment connects only `literature`; UI is out of scope. The 50-call setting is a conservative operational guard, not a statement about the cloud subscription quota or monetary cost.
+The `/literature` page searches the `literature` alias through the same authenticated endpoint. A browser search sends the typed query when the user submits the form. The 50-call setting counts requests locally and may differ from the cloud subscription quota.
 
 ## Status contract
 

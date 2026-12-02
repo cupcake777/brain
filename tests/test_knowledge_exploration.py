@@ -122,6 +122,8 @@ def test_reading_detail_does_not_change_records_or_counts(exploration):
     assert page.status_code==200
     assert 'id="local-graph"' in page.text and 'id="evolution-history"' in page.text
     assert 'id="knowledge-content"' in page.text
+    assert page.text.index('<h2>经验原文</h2>') < page.text.index('id="local-graph"')
+    assert '<details class="entry-exploration" id="entry-exploration">' in page.text
     assert '/workspace-assets/knowledge-explorer.js' in page.text
     assert 'Reviewer' in page.text and 'fixture-session' not in page.text
     assert before==snapshot()

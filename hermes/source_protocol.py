@@ -24,7 +24,7 @@ def register_source_protocol_routes(app: FastAPI, *, config, session_cookie_valu
     def reply(dataset, status='unavailable', results=None, partial=False, error=None, http_status=200, headers=None):
         return JSONResponse({'schema':1,'source':'dify','dataset':dataset,'status':status,
                              'results':results or [],'partial':partial,'error':{'code':error} if error else None},
-                            status_code=http_status,headers=headers)
+                            status_code=http_status,headers={'Cache-Control':'no-store', **(headers or {})})
 
     @app.post('/api/v1/brain/sources/retrieve')
     async def source_retrieve(request: Request):

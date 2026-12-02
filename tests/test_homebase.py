@@ -63,15 +63,21 @@ def test_root_renders_experience_workspace_with_real_counts(tmp_path: Path, monk
     response = client.get("/")
 
     assert response.status_code == 200
+    assert response.url.path == "/projects"
     html = response.text
-    assert "<title>学术工作台 · Brain</title>" in html
+    assert "<title>项目 · Brain</title>" in html
     assert 'id="main-content"' in html
     for href in ("/knowledge", "/proposals", "/projects", "/gallery"):
         assert f'href="{href}"' in html
-    assert "学术项目，从这里开始" in html
-    assert "In → Op → Out" in html
-    assert "数据与脚本位置" in html
-    assert "尚未登记位置" in html
+    assert "<h1>项目</h1>" in html
+    nav = html.split('<nav class="nav">', 1)[1].split('</nav>', 1)[0]
+    assert nav.count('<span>项目</span>') == 1
+    assert 'href="/projects" class="active" aria-current=page' in nav
+    assert '学术工作台' not in nav and '学术项目' not in nav
+    assert 'href="/locations">数据与脚本' in html
+    assert 'href="/literature">查文献' in html
+    assert "你的项目会显示在这里。" in html
+    assert 'href="/start">试着记一步' in html
     queue = client.get("/proposals")
     assert proposal_id in queue.text
     assert "Homebase live proposal requires a decision." in queue.text
@@ -118,14 +124,7 @@ def test_root_does_not_collect_infrastructure_or_linuxdo_data(tmp_path: Path, mo
         if hasattr(app_module, name):
             monkeypatch.setattr(app_module, name, _forbidden_collection)
 
-    _, client, app = _client(tmp_path)
-    render_home = next(route.endpoint for route in app.routes if route.path == "/")
-    closure_names = render_home.__code__.co_freevars
-    closure_values = [cell.cell_contents for cell in render_home.__closure__ or ()]
-    workbench_renderer = closure_values[closure_names.index("_render_workbench_page")]
-
-    assert "_collect_dashboard_data" not in workbench_renderer.__code__.co_freevars
-
+    _, client, _ = _client(tmp_path)
     response = client.get("/")
 
     assert response.status_code == 200
@@ -328,6 +327,11 @@ def test_homebase_preserves_auth_and_existing_business_routes(tmp_path: Path) ->
     assert login.status_code == 303
     assert login.headers["location"] == "/"
     assert client.get("/").status_code == 200
+    for url in ("/", "/overview"):
+        alias = client.get(url + "?q=example&machine=host", follow_redirects=False)
+        assert alias.status_code == 303
+        assert alias.headers["location"] == "/projects?q=example&machine=host"
+        assert 'id="brain-observatory"' in client.get(url + "?view=all").text
     assert client.get("/design/cassette").status_code == 200
 
     route_paths = {route.path for route in app.routes}
@@ -433,3 +437,33 @@ def test_homebase_accepts_the_project_observatory_projection(tmp_path: Path) -> 
     assert "项目会在工作开始后自动出现" in html
     assert "当前没有已记录的冲突或过期比较" in html
     assert "历史内容，先整理清楚再决定" not in html
+
+
+def test_brain_brand_is_available_before_sign_in(tmp_path):
+    _, client, _ = _client(tmp_path, auth=True)
+    login = client.get("/login")
+    assert login.status_code == 200
+    assert '<html lang="zh-CN">' in login.text
+    assert '<link rel="icon" href="/favicon.ico?v=pixel-1"' in login.text
+    assert 'src="/brain-mark.png"' in login.text
+    assert 'autocomplete="username"' in login.text
+    assert 'autocomplete="current-password"' in login.text
+
+    for url, signature in (
+        ("/favicon.ico?v=pixel-1", b"\0\0\1\0"),
+        ("/favicon-32.png", b"\x89PNG"),
+        ("/apple-touch-icon.png", b"\x89PNG"),
+        ("/brain-mark.png", b"\x89PNG"),
+    ):
+        asset = client.get(url)
+        assert asset.status_code == 200
+        assert asset.content.startswith(signature)
+        assert client.head(url).status_code == 200
+    assert client.get('/favicon-private.png', follow_redirects=False).status_code == 401
+    assert client.get('/api/settings/profile').status_code == 401
+
+    wrong = client.post('/login', data={'username': 'owner', 'password': 'wrong'}, headers={'Origin': 'http://testserver'})
+    assert 'role="alert">用户名或密码不正确。' in wrong.text
+    right = client.post('/login', data={'username': 'owner', 'password': 'test-password'}, headers={'Origin': 'http://testserver'}, follow_redirects=False)
+    assert right.status_code == 303
+    assert 'class="brand-mark" src="/brain-mark.png"' in client.get('/settings').text

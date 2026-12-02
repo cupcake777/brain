@@ -117,7 +117,7 @@ def test_cross_project_evidence_rejected_and_ui_escapes_captured_text(tmp_path):
         view.save_step(p['key'],title='错误来源',input_text='',operation_text='',output_text='',source_refs=[dict(id=other['id'],version=1)])
     for html in [project_page(p),evidence_page(p,view.evidence(p['key'],first['id'],1))]:
         assert payload not in html and '&lt;img' in html
-    assert '查看全部历史活动' in index_page(view.snapshot(now=NOW))
+    assert 'href="/projects?view=all">全部活动' in index_page(view.snapshot(now=NOW))
     assert locate('/hpc/home/fixture-user/../fixture-user2/work',MACHINES) is None
 
 
@@ -141,6 +141,53 @@ def test_owner_endpoints_and_form_preserve_auth_and_csrf(tmp_path):
     assert client.post(url+'/steps',headers={'Origin':'https://evil.test'},data={'title':'bad'}).status_code==403
     assert view.project(p['key'])['draft_count']==1
     assert client.get('/projects?view=all',headers=headers).status_code==200
+
+
+def test_single_save_button_handles_drafts_and_complete_steps(tmp_path):
+    client, path = _app(tmp_path)
+    _, view = setup(path)
+    event(path)
+    project = view.project(view.snapshot(now=NOW)['projects'][0]['key'])
+    url = '/academic/projects/' + project['key']
+
+    page = client.get(url)
+    assert page.text.count('value="auto"') == 1
+    projects = client.get('/projects').text
+    assert f'href="{url}?write=1"' in projects
+    writing = client.get(url + '?write=1')
+    assert 'id="new-step" open' in writing.text
+    assert 'required autofocus' in writing.text
+    draft = client.post(url + '/steps', data={'title': '记下结果', 'state': 'auto'})
+    assert draft.status_code == 200 and '已存为草稿。' in draft.text
+    home = client.get('/').text
+    assert 'id="quick-start-title"' not in home
+    header = home.split('<header class="academic-index-header">', 1)[1].split('</header>', 1)[0]
+    assert 'href="/start">试着记一步</a>' in header
+    saved_id = view.project(project['key'])['steps'][0]['id']
+    projects = client.get('/projects').text
+    assert f'href="{url}?edit={saved_id}#step-{saved_id}"' in projects
+    editing = client.get(url + '?edit=' + saved_id)
+    assert '<details open><summary>编辑步骤</summary>' in editing.text
+
+    saved = client.post(url + '/steps', data={
+        'replaces': saved_id, 'title': '记下结果', 'state': 'auto',
+        'input_text': 'data.tsv', 'operation_text': '分析', 'output_text': 'summary.tsv',
+        'version_note': '文件批次 4',
+    })
+    assert saved.status_code == 200 and '步骤已保存。' in saved.text
+    current = view.project(project['key'])
+    assert current['step_count'] == 1 and current['draft_count'] == 0
+
+
+def test_practice_is_available_without_project_data(tmp_path):
+    client, _ = _app(tmp_path)
+    page = client.get('/start')
+    assert page.status_code == 200
+    assert 'id="practice-form"' in page.text
+    assert '练习内容只在这页显示。' in page.text
+    assert 'href="/projects#my-projects">去项目列表' in page.text
+    assert client.get('/workspace-assets/practice.js').status_code == 200
+    assert client.get('/api/workspace/academic').json()['projects'] == []
 
 
 def test_classification_is_reviewed_idempotent_and_preserves_original_records(tmp_path):
@@ -268,7 +315,7 @@ def test_remote_mentions_are_locations_and_never_create_projects(tmp_path):
     assert StorageLocations(path).search('totally-unrelated-keyword')==[]
     html=index_page(data)
     assert '先选机器' not in html and '历史项目线索' not in html and 'class="machine"' not in html
-    assert '数据与脚本位置' in html and '/locations' in html
+    assert 'href="/locations">数据与脚本' in html
     assert '/proposals/'+proposal['proposal_id'] in locations_page([location])
     assert view.evidence(data['projects'][0]['key'],first['id'],1)
 

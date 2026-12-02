@@ -123,7 +123,7 @@ def test_all_sidebar_destinations_share_navigation_and_active_state(workspace):
         html=response.text
         assert html.count('aria-label="主导航"')==1
         assert 'id="brainSidebar"' not in html and 'class="main-wrap"' not in html
-        assert f'<a href="{url}" class="active" aria-current=page>' in html
+        assert f'<a href="{response.url.path}" class="active" aria-current=page>' in html
         assert html.count('<main ')==1
     for url in ('/review/a?view=raw','/proposals?tab=flow','/knowledge?view=graph','/gallery/missing'):
         html=client.get(url).text
@@ -138,6 +138,21 @@ def test_environment_proposal_links_open_compatibility_detail(workspace):
     assert 'href="/review/a"' in html
     assert 'href="/proposals/a"' not in html
     assert client.get('/review/a').status_code==200
+
+
+def test_processing_history_lists_processed_records_with_search_and_status_filter(workspace):
+    repo, _, client, _ = workspace
+    repo.transition_state('a', 'approved_db_only')
+    repo.transition_state('b', 'rejected')
+    assert 'href="/proposals?tab=history">处理历史' in client.get('/proposals').text
+
+    history = client.get('/proposals?tab=history').text
+    assert '<h1>处理历史</h1>' in history
+    assert 'data-proposal-id="a"' in history and 'data-proposal-id="b"' in history
+    assert 'data-proposal-id="c"' not in history
+    rejected = client.get('/proposals?tab=history&state=rejected&q=logs').text
+    assert 'data-proposal-id="b"' in rejected and 'data-proposal-id="a"' not in rejected
+    assert 'data-proposal-id="c"' in client.get('/proposals?tab=review').text
 
 
 def test_settings_saves_profile_and_keeps_error_response_in_workspace(workspace,tmp_path):
@@ -184,6 +199,23 @@ def test_settings_password_keeps_browser_session_and_agent_token(tmp_path, monke
     if agent_token:
         fresh = TestClient(client.app)
         assert fresh.get('/api/workspace/relationships', headers={'Authorization': 'Bearer '+agent_token}).status_code == 200
+
+
+def test_password_change_requires_successful_persistence(tmp_path, monkeypatch):
+    monkeypatch.setenv('BRAIN_PROFILE_PATH', str(tmp_path/'profile.json'))
+    monkeypatch.setenv('HERMES_ENV_FILE', str(tmp_path/'missing.env'))
+    repo = HermesRepository(tmp_path/'db')
+    config = HermesConfig(sync_root=tmp_path/'sync', db_path=repo.db_path,
+                          auth_username='owner', auth_password='old-password')
+    client = TestClient(create_app(repo=repo, sync_root=config.sync_root, config=config))
+    assert client.post('/login', data={'username': 'owner', 'password': 'old-password'}, follow_redirects=False).status_code == 303
+    changed = client.post('/settings/password', data={
+        'current_password': 'old-password', 'new_password': 'replacement-password',
+        'confirm_password': 'replacement-password',
+    }, headers={'Origin': 'http://testserver'})
+    assert changed.status_code == 503
+    assert '密码保存失败' in changed.text
+    assert config.auth_password == 'old-password'
 
 
 def test_token_only_settings_do_not_offer_browser_password_rotation(tmp_path, monkeypatch):

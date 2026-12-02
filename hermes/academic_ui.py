@@ -1,88 +1,321 @@
-"""Session projects and compact, independent data/script location memory."""
-from urllib.parse import urlencode
+"""Owner pages for projects, session history and stored locations."""
+from collections import Counter
+from urllib.parse import quote, urlencode
+
 from .workspace import e, shell
 
-STYLE = '''<style>
-.academic{max-width:1180px;margin:auto}.academic h1{font-size:30px;letter-spacing:-.8px}.academic .intro{max-width:740px;line-height:1.8;color:var(--muted)}.academic .route{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0;color:var(--muted);font-size:13px}.academic .route strong{color:var(--ink)}.academic .machines{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.academic .machine,.academic .project,.academic .step,.academic .evidence,.academic .guide{border:1px solid var(--line);border-radius:14px;padding:22px;background:var(--panel);min-width:0}.academic .machine{display:flex;flex-direction:column;gap:12px}.academic .machine h2{margin:0;font-size:22px}.academic code{overflow-wrap:anywhere;white-space:pre-wrap;word-break:break-word;font-size:12px}.academic .machine p{margin:0;color:var(--muted);font-size:13px}.academic .machine>a{margin-top:auto}.academic .section-title{display:flex;justify-content:space-between;gap:15px;align-items:baseline;margin:32px 0 16px}.academic .section-title h2{font-size:19px;margin:0}.academic .projects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.academic .project h3{font-size:18px;margin:0 0 8px}.academic .project .counts{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0;color:var(--muted);font-size:12px}.academic .project p{font-size:13px;color:var(--muted);line-height:1.7}.academic .dim{color:var(--muted);font-size:13px;line-height:1.8}.academic .label{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:3px 10px;font-size:12px;color:var(--muted);margin:0 0 12px}.academic .chain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:18px 0}.academic .chain>div{min-width:0;padding:0 18px;border-left:1px solid var(--line)}.academic .chain>div:first-child{padding-left:0;border-left:0}.academic .chain b{display:block;font-size:12px;color:var(--muted);margin-bottom:8px}.academic .chain p,.academic .preserve{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:13px;margin:0}.academic .step{margin-bottom:16px}.academic .step h3{margin:0 0 6px;font-size:18px}.academic details{margin:16px 0}.academic summary{cursor:pointer;font-size:13px;line-height:1.8;overflow-wrap:anywhere;word-break:break-word;white-space:normal}.academic .step details>p{margin:12px 0}.academic .edit{display:grid;gap:12px;margin-top:16px}.academic .edit label{display:grid;gap:6px;font-size:13px;min-width:0}.academic textarea,.academic input{box-sizing:border-box;width:100%;border:1px solid var(--line);border-radius:7px;padding:10px;background:var(--panel);color:var(--ink);font:inherit;resize:vertical}.academic .edit button{justify-self:start}.academic .actions{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:20px 0}.academic .evidence{margin-top:12px}.academic .evidence summary{font-weight:600}.academic .guide{margin:20px 0;line-height:1.8}.academic .empty{padding:18px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);line-height:1.8;font-size:13px}.academic pre{overflow-wrap:anywhere;white-space:pre-wrap;word-break:break-word}.academic .project> a,.academic .machine>a,.academic .actions a{color:var(--accent)}.academic .machine>a,.academic .project>a{font-weight:600}.academic a:focus-visible,.academic summary:focus-visible{outline:2px solid #627cce;outline-offset:4px}.academic .historical{margin-top:28px}.academic .historical li{margin:10px 0}.academic .notice{padding:12px 16px;border:1px solid var(--line);border-radius:8px;margin:18px 0}
-@media(max-width:1000px){.academic .machines{grid-template-columns:1fr}.academic .projects{grid-template-columns:1fr}}
-@media(max-width:640px){.academic h1{font-size:25px}.academic .chain{grid-template-columns:1fr;gap:18px}.academic .chain>div{padding:0;border:0}.academic .machine,.academic .project,.academic .step,.academic .evidence{padding:16px}.academic .section-title{align-items:start;flex-direction:column;gap:8px}}
-.academic .locations{display:grid;gap:12px}.academic .location{border:1px solid var(--line);border-radius:12px;padding:18px;min-width:0}.academic .location-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}.academic .location details{margin-bottom:0}.academic .location li{font-size:13px;overflow-wrap:anywhere;line-height:1.8}.academic .storage-roots{list-style:none;padding:0;display:grid;gap:12px}.academic .storage-roots li{display:grid;gap:4px}.academic .storage-roots strong{font-size:13px}
-</style>'''
+
+WORKBENCH_CSS = '<link rel="stylesheet" href="/workspace-assets/academic.css">'
+STEP_FIELDS = (
+    ('input_text', '用了什么'),
+    ('operation_text', '怎么做的'),
+    ('output_text', '得到什么'),
+)
 
 
 def _link(key):
-    return '/academic/projects/' + key
+    return '/academic/projects/' + quote(key, safe='')
 
 
-def _project_card(p):
-    status = p['machine_id'] + (' · 会话目录' if p['event_count'] else ' · 已保留链路')
-    description = (f'{p["step_count"]} 条长期步骤 · {p["draft_count"]} 条链路草稿' if p['steps'] else '尚未提炼出可长期保留的因果链')
-    return f'''<article class="project"><span class="label">{e(status)}</span><h3><a href="{_link(p['key'])}">{e(p['name'])}</a></h3><code>{e(p['root'])}</code><p>{e(description)}</p><div class="counts"><span>{p['session_count']} 个会话</span><span>{p['historical_count']} 条历史提案线索</span><span>{e(p["last_seen"][:10])}</span></div><a href="{_link(p['key'])}">查看链路与依据 →</a></article>'''
+def _source_link(key, identity, version):
+    return f'{_link(key)}/evidence/{quote(identity, safe="")}/{version}'
+
+
+def _project_card(project, *, shared_name=False):
+    key = e(project['key'])
+    counts = (
+        (project['session_count'], '会话'),
+        (project['draft_count'], '草稿'),
+        (project['step_count'], '已整理'),
+    )
+    metrics = ''.join(
+        f'<div class="{"has-items" if count else ""}"><dt>{label}</dt><dd>{count}</dd></div>'
+        for count, label in counts
+    )
+    href = _link(project['key'])
+    if project['draft_count']:
+        action = '继续整理'
+        draft = next(step for step in project['steps'] if step['state'] == 'draft')
+        draft_id = quote(draft['id'], safe='')
+        href += f'?edit={draft_id}#step-{draft_id}'
+    elif project['step_count']:
+        action = '打开项目'
+    else:
+        action = '开始整理'
+        href += '?write=1'
+    context = f'<p class="dim">{e(project["machine_id"])} · {e(project["workspace"])}</p>' if shared_name else ''
+    return f'''<article class="project">
+      <h2 id="project-name-{key}">{e(project['name'])}</h2>{context}
+      <dl class="project-counts">{metrics}</dl>
+      <a class="project-action" href="{href}" aria-labelledby="project-action-{key} project-name-{key}">
+        <span id="project-action-{key}">{action}</span><span aria-hidden="true">→</span>
+      </a>
+    </article>'''
+
+
+def index_page(data, *, machine='', query=''):
+    search = query.strip().casefold()
+    selected = [
+        project for project in data['projects']
+        if (not machine or project['machine_id'] == machine)
+        and search in f"{project['name']} {project['root']}".casefold()
+    ]
+    names = Counter(project['name'] for project in selected)
+    projects = ''.join(_project_card(project, shared_name=names[project['name']] > 1) for project in selected)
+    filtered = bool(machine or search)
+    reset = '<a class="text-link" href="/projects">清除筛选</a>' if filtered else ''
+    empty = '没有找到这个项目。' if filtered else '你的项目会显示在这里。'
+    show_guide = not filtered and not any(project['steps'] for project in data['projects'])
+    guide = ''
+    if show_guide:
+        skip = '<a class="text-link" href="#my-projects">选项目</a>' if selected else ''
+        guide = f'''<section class="quick-start" aria-labelledby="quick-start-title">
+          <div><h2 id="quick-start-title">从记一件小事开始</h2><p>想一件你刚做过的事，给它起个名字。</p></div>
+          <div class="quick-start-actions"><a class="academic-primary" href="/start">试着记一步</a>{skip}</div>
+        </section>'''
+    search_form = ''
+    if data['projects'] or filtered:
+        search_form = f'''<form action="/projects" class="academic-search" role="search">
+          <input type="hidden" name="machine" value="{e(machine)}">
+          <input type="search" name="q" value="{e(query)}" aria-label="搜索项目" placeholder="搜索项目">
+          <button class="btn" type="submit">搜索</button>{reset}
+        </form>'''
+    practice_link = '' if show_guide else '<a href="/start">试着记一步</a>'
+    body = f'''{WORKBENCH_CSS}<div class="academic" id="academic-workbench">
+      <header class="academic-index-header">
+        <div><h1>项目</h1>{f'<p class="dim">{e(machine)}</p>' if machine else ''}</div>
+        <nav class="academic-resources" aria-label="资源">
+          {practice_link}<a href="/locations">数据与脚本</a><a href="/gallery">图表模板</a><a href="/literature">查文献</a>
+        </nav>
+      </header>
+      {guide}{search_form}
+      <div class="projects" id="my-projects" tabindex="-1">{projects or f'<p class="empty">{empty}</p>'}</div>
+      <div class="academic-footer-link">
+        <a class="text-link" href="/projects?view=all">全部活动 <span aria-hidden="true">→</span></a>
+      </div>
+    </div>'''
+    return shell('项目', body, active='projects')
 
 
 def _location_card(item):
     sources = []
     for source in item['sources']:
         if source['kind'] == 'owner':
-            sources.append('<li>用户确认的目录</li>')
+            continue
+        if source['kind'] == 'step':
+            target = f'{_link(source["project_key"])}#step-{quote(source["id"], safe="")}'
         else:
-            target = ('/proposals/' if source['kind']=='proposal' else '/knowledge/') + source['id']
-            if source['kind'] == 'step':
-                target = _link(source['project_key']) + '#step-' + source['id']
-            sources.append(f'<li><a href="{e(target)}">{e(source["title"])}</a></li>')
-    status = '用户提供 · 远端未检查' if item['status']=='owner_reported' else '历史提及 · 远端待检查'
-    return f'''<article class="location"><div class="location-head"><strong>{e(item['host'])}</strong><span class="dim">{status}</span></div><code>{e(item['path'])}</code><details><summary>用途与来源</summary><p class="dim preserve">{e(item['purpose'])}</p><ul>{''.join(sources)}</ul></details></article>'''
+            section = 'proposals' if source['kind'] == 'proposal' else 'knowledge'
+            target = f'/{section}/{quote(source["id"], safe="")}'
+        sources.append(f'<li><a class="text-link" href="{e(target)}">{e(source["title"])}</a></li>')
+    source_list = f'<ul>{"".join(sources)}</ul>' if sources else ''
+    status = '已登记' if item['status'] == 'owner_reported' else '曾提及'
+    return f'''<article class="location">
+      <div class="location-head"><strong>{e(item['host'])}</strong><span class="dim">{status} · 未核对</span></div>
+      <code>{e(item['path'])}</code>
+      <details><summary>用途与来源</summary><p class="preserve">{e(item['purpose'])}</p>{source_list}</details>
+    </article>'''
 
 
 def locations_page(items, *, query=''):
     terms = query.casefold().split()
-    selected = [item for item in items if all(t in (item['host']+' '+item['path']+' '+item['purpose']).casefold() for t in terms)]
-    form = f'''<form class="actions" action="/locations" role="search"><label for="location-search">查找位置</label><input id="location-search" type="search" name="q" value="{e(query)}" placeholder="数据、脚本、主机或路径" style="max-width:380px"><button class="btn">查找</button></form>'''
-    body = f'''{STYLE}<div class="academic"><a href="/">← 学术工作台</a><h1>数据与脚本位置</h1><p class="intro">记住数据在哪里，需要时到对应主机检查。位置可以跨项目使用；原始提及和已知目录在此保留，文件状态以远端检查为准。</p>{form}<p class="dim">{len(selected)} 个位置 · 展开查看用途和原始来源</p><div class="locations">{''.join(_location_card(item) for item in selected) or '<p class="empty">没有匹配的位置。</p>'}</div></div>'''
-    return shell('数据与脚本位置',body,active='projects')
+    selected = [
+        item for item in items
+        if all(term in f"{item['host']} {item['path']} {item['purpose']}".casefold() for term in terms)
+    ]
+    locations = ''.join(_location_card(item) for item in selected)
+    empty = '没有匹配的位置。' if terms else '尚未登记位置。'
+    body = f'''{WORKBENCH_CSS}<div class="academic">
+      <a class="text-link" href="/projects">← 项目</a>
+      <h1>数据与脚本位置</h1>
+      <form class="academic-search" action="/locations" role="search">
+        <input type="search" name="q" value="{e(query)}" aria-label="搜索数据与脚本" placeholder="文件名、机器或路径">
+        <button class="btn" type="submit">搜索</button>
+      </form>
+      <div class="locations">{locations or f'<p class="empty">{empty}</p>'}</div>
+    </div>'''
+    return shell('数据与脚本位置', body, active='projects')
 
 
-def index_page(data, *, machine='', mode='home', query=''):
-    selected = [p for p in data['projects'] if (not machine or p['machine_id'] == machine) and (not query or query.casefold() in (p['name']+' '+p['root']).casefold())]
-    heading = '学术项目，从这里开始。' if mode == 'home' else (machine + ' · 会话项目' if machine else '学术项目')
-    projects = ''.join(_project_card(p) for p in selected) or '<p class="empty">这里还没有匹配的会话项目。数据或脚本在远端的位置可在下方查看。</p>'
-    filter_form = f'''<form action="/projects" class="actions" role="search"><input type="hidden" name="machine" value="{e(machine)}"><label for="academic-search">查找项目</label><input id="academic-search" type="search" name="q" value="{e(query)}" placeholder="项目名称或会话目录" style="max-width:340px"><button class="btn">查找</button>{'<a href="/projects">全部项目</a>' if machine else ''}</form>'''
-    roots = ''.join(f'<li><strong>{e(item["host"])}</strong><code>{e(item["path"])}</code></li>' for item in data.get('locations',[]) if item['status']=='owner_reported')
-    body = f'''{STYLE}<div class="academic" id="academic-workbench"><h1>{e(heading)}</h1><p class="intro">从项目输出回看输入和处理步骤，长期只保留 In → Op → Out。数据和脚本可以存放在其他服务器，位置单独记住。</p>{filter_form}<section><div class="section-title"><h2>会话项目</h2><span class="dim">按实际会话目录归集，保留已整理的分析链路</span></div><div class="projects">{projects}</div></section><section class="guide" id="storage-memory"><div class="section-title" style="margin:0 0 12px"><h2>数据与脚本位置</h2><a href="/locations">查找全部 {len(data.get('locations',[]))} 个位置 →</a></div><p class="dim">这些主机保存数据或脚本。有无 Codex 会话不影响位置记忆。</p><ul class="storage-roots">{roots or '<li>尚未登记位置。</li>'}</ul></section><details class="guide"><summary>项目记录如何保留</summary><p class="dim">最近七天的会话作为整理依据。长期步骤只记输入、处理、输出和版本定位；缺少关键路径或版本的记录先留作草稿。</p></details><div class="actions"><a href="/projects?view=all">查看全部历史活动</a><a href="/proposals">历史提案</a><a href="/environments">经验的适用范围</a></div></div>'''
-    return shell('学术工作台' if mode == 'home' else '学术项目',body,active='home' if mode == 'home' else 'projects')
+def _editor(key, step=None, *, focus_title=False):
+    step = step or {}
+    fields = ''.join(
+        f'<label>{label}<textarea name="{field}" rows="2" maxlength="4000">{e(step.get(field))}</textarea></label>'
+        for field, label in STEP_FIELDS
+    )
+    details_fields = [field for field, _ in STEP_FIELDS] + ['version_note', 'note']
+    extras_open = 'open' if any(step.get(field) for field in details_fields) else ''
+    return f'''<form method="post" action="{_link(key)}/steps" class="edit">
+      <input type="hidden" name="replaces" value="{e(step.get('id'))}">
+      <label>标题<input name="title" value="{e(step.get('title'))}" placeholder="例如整理实验数据" maxlength="160" required {'autofocus' if focus_title else ''}></label>
+      <details class="editor-extras" {extras_open}>
+        <summary>补充细节（选填）</summary>
+        {fields}
+        <label>文件或脚本版本<textarea name="version_note" rows="2" maxlength="4000">{e(step.get('version_note'))}</textarea></label>
+        <label>备注<textarea name="note" rows="2" maxlength="4000">{e(step.get('note'))}</textarea></label>
+      </details>
+      <div class="editor-actions">
+        <button class="academic-primary" type="submit" name="state" value="auto">保存</button>
+        <span class="dim">只写标题也能保存。</span>
+      </div>
+    </form>'''
 
 
-def _editor(key, step=None):
-    s = step or {}
-    fields = [('title','步骤名称','例如：从原始计数生成校正矩阵'),('input_text','In · 输入','输入文件或数据集、对应批次'),('operation_text','Op · 处理','脚本或命令，以及影响结果的参数'),('output_text','Out · 输出','下游实际使用的结果文件'),('version_note','版本定位','输入校验和或固定批次；脚本 commit、版本或不可变运行目录'),('note','影响解读的事项','仍会影响结果解释的问题；已解决的排错过程无需搬入')]
-    controls = []
-    for field,label,placeholder in fields:
-        control = f'<input name="{field}" value="{e(s.get(field,""))}" maxlength="160" required>' if field == 'title' else f'<textarea name="{field}" rows="3" maxlength="4000" placeholder="{e(placeholder)}">{e(s.get(field,""))}</textarea>'
-        controls.append(f'<label>{label}{control}</label>')
-    return f'''<form method="post" action="{_link(key)}/steps" class="edit"><input type="hidden" name="replaces" value="{e(s.get('id',''))}">{''.join(controls)}<div class="actions"><button class="btn" name="state" value="draft">保存草稿</button><button class="btn" name="state" value="recorded">保存为长期步骤</button></div><p class="dim">草稿允许缺项。长期步骤需要填写版本定位；修改会留下旧版和原始来源。</p></form>'''
+def _step_card(key, step, *, unsaved=None, editing=False):
+    flow = ''.join(
+        f'<div><dt>{label}</dt><dd class="preserve">{e(step[field]) or "—"}</dd></div>'
+        for field, label in STEP_FIELDS
+    )
+    links = ''.join(
+        f'<li><a class="text-link" href="{_source_link(key, ref["id"], ref["version"])}">会话原文 · 版本 {ref["version"]}</a></li>'
+        for ref in step['source_refs']
+    )
+    source_list = f'<ul>{links}</ul>' if links else ''
+    version = f'<p class="preserve">文件版本：{e(step["version_note"])}</p>' if step['version_note'] else ''
+    note = f'<p class="preserve">{e(step["note"])}</p>' if step['note'] else ''
+    metadata = ''
+    if version or note or source_list:
+        metadata = f'<details><summary>来源与备注</summary>{version}{note}{source_list}</details>'
+    badge = '<span class="draft-label">草稿</span>' if step['state'] == 'draft' else ''
+    return f'''<article class="step" id="step-{e(step['id'])}">
+      <header class="step-header"><h3>{e(step['title'])}</h3>{badge}</header>
+      <dl class="step-flow">{flow}</dl>
+      {metadata}
+      <details {'open' if unsaved or editing else ''}><summary>编辑步骤</summary>{_editor(key, unsaved or step)}</details>
+    </article>'''
 
 
-def project_page(p, *, message='', unsaved=None):
-    steps = []
-    for s in p['steps']:
-        chain = ''.join(f'<div><b>{label}</b><p>{e(s[field]) or "待补充"}</p></div>' for label,field in [('In · 输入','input_text'),('Op · 处理','operation_text'),('Out · 输出','output_text')])
-        refs = ''.join(f'<li><a href="{_link(p["key"])}/evidence/{e(r["id"])}/{r["version"]}">原始会话依据 · 版本 {r["version"]}</a></li>' for r in s['source_refs'])
-        sources = '<ul>'+refs+'</ul>' if refs else '<p class="dim">人工补记，未关联采集记录。</p>'
-        steps.append(f'''<article class="step" id="step-{e(s['id'])}"><span class="label">{'长期步骤' if s['state']=='recorded' else '草稿 · 尚缺版本或输入定位'}</span><h3>{e(s['title'])}</h3><div class="chain">{chain}</div><p class="dim preserve">版本定位：{e(s['version_note']) or '尚未补齐'}</p>{('<p class="dim preserve">'+e(s['note'])+'</p>') if s['note'] else ''}<details><summary>查看原始依据与补充记录</summary>{sources}<p class="dim">整理于 {e(s['recorded_at'][:10])} · 记录内容依据会话整理，结果状态以原始依据为准。</p></details><details><summary>修改这条步骤</summary>{_editor(p['key'],unsaved if unsaved and unsaved.get('id')==s['id'] else s)}</details></article>''')
-    recent=[]
-    sessions=set()
-    for event in p['recent']:
-        identity = (event['host_hash'],event['session_id'] or event['id'],event['kind'])
+def _timeline(project):
+    groups = {}
+    sessions = set()
+    for event in project['recent']:
+        identity = (event['host_hash'], event['session_id'] or event['id'], event['kind'])
         if identity in sessions:
             continue
         sessions.add(identity)
-        recent.append(f'''<details class="evidence"><summary>{e(event['occurred_at'][:10])} · {'会话总结' if event['kind']=='summary' else '任务目标'} · {e(event['summary'][:100])}</summary><p class="preserve">{e(event['text'])}</p><p class="dim">会话目录：<code>{e(event['cwd'])}</code></p><a href="{_link(p['key'])}/evidence/{e(event['id'])}/{event['version']}">查看精确来源 →</a></details>''')
-    history = ''.join(f'<li><a href="/proposals/{e(h["id"])}">{e(h["title"])}</a></li>' for h in p['historical'])
-    historical = f'<details class="historical"><summary>历史提案线索 · {p["historical_count"]} 条</summary><p class="dim">这里只表示旧记录提到了本项目路径，内容和当前数据是否适用仍需核对。最多展示最近 12 条。</p><ul>{history}</ul></details>' if history else ''
-    body = f'''{STYLE}<div class="academic"><div class="actions"><a href="/projects?machine={e(p['machine_id'])}">← 会话项目</a></div><h1>{e(p['name'])}</h1><p><code>{e(p['root'])}</code></p><p class="dim">{e(p['machine_id'])} · {p['session_count']} 个会话 · 最近动态展示七天</p>{('<div class="notice" role="status">'+e(message)+'</div>') if message else ''}<div class="section-title"><h2>In → Op → Out</h2><span class="dim">{p['step_count']} 条长期步骤 · {p['draft_count']} 条草稿</span></div>{''.join(steps) or '<p class="empty">尚未整理出因果链。下方保留会话依据；明确输入、处理和输出后，再提炼为长期步骤。</p>'}<details {'open' if unsaved and not unsaved.get('id') else ''}><summary>补记一条分析步骤</summary>{_editor(p['key'], unsaved if unsaved and not unsaved.get('id') else None)}</details><div class="section-title"><h2>最近七天 · 整理依据</h2><span class="dim">会话总结按需展开；保存步骤后仍可追溯来源</span></div>{''.join(recent) or '<p class="empty">最近七天没有采集到本项目的目标或总结。历史路径线索可在下面查看。</p>'}<details><summary>查看采集到的会话目录</summary>{''.join('<p><code>'+e(path)+'</code></p>' for path in p['paths']) or '<p class="dim">当前采集目录已变更，已整理链路的原始依据仍保留。</p>'}</details>{historical}<p class="dim">七天是页面的动态窗口，原始记录仍保留供排障回溯。</p></div>'''
-    return shell(p['name'],body,active='projects')
+        day = event['occurred_at'][:10]
+        kind = '会话总结' if event['kind'] == 'summary' else '任务目标'
+        title = e(event['summary'][:100]) or kind
+        text = e(event['text'])
+        source = _source_link(project['key'], event['id'], event['version'])
+        groups.setdefault(day, []).append(f'''<details class="session">
+          <summary>{title}</summary>
+          <p class="dim">{kind}</p><p class="preserve">{text}</p>
+          <a class="text-link" href="{source}">查看原文 <span aria-hidden="true">→</span></a>
+        </details>''')
+    if not groups:
+        return '<p class="empty">最近 7 天暂无会话摘要。</p>'
+    days = ''.join(
+        f'<li><time datetime="{e(day)}">{e(day[5:])}</time>{"".join(records)}</li>'
+        for day, records in groups.items()
+    )
+    return f'<ol class="academic-timeline">{days}</ol>'
+
+
+def _project_history(project):
+    paths = ''.join(f'<li><code>{e(path)}</code></li>' for path in project['paths'])
+    history = ''.join(
+        f'<li><a class="text-link" href="/proposals/{quote(item["id"], safe="")}">{e(item["title"])}</a></li>'
+        for item in project['historical']
+    )
+    parts = [f'<p class="dim">{e(project["machine_id"])}</p><code>{e(project["root"])}</code>']
+    if paths:
+        parts.append(f'<h3>会话目录</h3><ul>{paths}</ul>')
+    if history:
+        parts.append(f'<h3>曾提及此项目的提案</h3><ul>{history}</ul>')
+    return f'<details class="project-history"><summary>项目位置与历史</summary>{"".join(parts)}</details>'
+
+
+def project_page(project, *, message='', unsaved=None, write=False, edit=''):
+    unsaved_id = (unsaved or {}).get('id')
+    steps = ''.join(
+        _step_card(project['key'], step, unsaved=unsaved if unsaved_id == step['id'] else None, editing=edit == step['id'])
+        for step in project['steps']
+    )
+    new_step = unsaved if not unsaved_id else None
+    machine_url = '/projects?' + urlencode({'machine': project['machine_id']})
+    notice = f'<p class="notice" role="status">{e(message)}</p>' if message else ''
+    body = f'''{WORKBENCH_CSS}<div class="academic">
+      <a class="text-link" href="{e(machine_url)}">← 项目</a>
+      <header class="academic-project-header"><h1>{e(project['name'])}</h1></header>
+      {notice}
+      <div class="academic-columns">
+        <section aria-labelledby="project-steps-title">
+          <div class="section-title"><h2 id="project-steps-title">步骤</h2></div>
+          <details class="new-step" id="new-step" {'open' if write or new_step else ''}>
+            <summary class="academic-primary"><span aria-hidden="true">＋</span> 记一步</summary>{_editor(project['key'], new_step, focus_title=write)}
+          </details>
+          {steps or '<p class="empty">还没有记录的步骤。</p>'}
+        </section>
+        <aside class="recent-sessions" aria-labelledby="recent-title">
+          <div class="section-title"><h2 id="recent-title">最近会话</h2><span class="dim">7 天</span></div>
+          {_timeline(project)}
+        </aside>
+      </div>
+      {_project_history(project)}
+    </div>'''
+    return shell(project['name'], body, active='projects')
+
+
+def practice_page():
+    example = ''.join(
+        f'<div><dt>{label}</dt><dd>{value}</dd></div>'
+        for (_, label), value in zip(STEP_FIELDS, ('一杯水', '给绿萝浇水', '土湿了'))
+    )
+    body = f'''{WORKBENCH_CSS}<div class="academic practice" id="practice">
+      <a class="text-link" href="/projects">← 项目</a>
+      <h1>试着记一步</h1>
+      <p class="dim">练习内容只在这页显示。</p>
+      <form id="practice-form" class="edit" hidden>
+        <label for="practice-title">你刚做了什么？</label>
+        <input id="practice-title" maxlength="160" required autocomplete="off" placeholder="例如给绿萝浇水">
+        <div class="editor-actions">
+          <button class="academic-primary" type="submit">看看记下来的样子</button>
+          <button class="btn" type="button" id="practice-use-example">用这个例子</button>
+        </div>
+      </form>
+      <div id="practice-result" hidden>
+        <p class="notice" role="status">记下来了。</p>
+        <article class="step"><h2 id="practice-preview-title" tabindex="-1"></h2>
+          <dl class="step-flow" id="practice-example" hidden>{example}</dl>
+        </article>
+        <div class="editor-actions">
+          <a class="academic-primary" href="/projects#my-projects">去项目列表</a>
+          <button class="btn" type="button" id="practice-restart">再试一次</button>
+        </div>
+      </div>
+      <noscript><article class="step"><h2>给绿萝浇水</h2><dl class="step-flow">{example}</dl></article>
+        <a class="academic-primary" href="/projects#my-projects">去项目列表</a></noscript>
+    </div><script src="/workspace-assets/practice.js" defer></script>'''
+    return shell('试着记一步', body, active='projects')
 
 
 def evidence_page(project, event):
-    body = f'''{STYLE}<div class="academic"><a href="{_link(project['key'])}">← 返回项目链路</a><h1>原始会话依据</h1><p class="dim">{e(event['occurred_at'])} · {e(event['agent'])}</p><p><code>{e(event['cwd'])}</code></p><div class="guide"><p class="preserve">{e(event['text'] or event['summary'])}</p></div>{('<pre>'+e(event['command'])+'</pre>') if event['command'] else ''}<p class="dim">事件 {e(event['id'])} · 固定版本 {event['version']} · 会话 {e(event['session_id'])}</p><p class="dim">这是采集到的原文，部分记录在采集端有长度限制。工具运行状态不代表分析结果已通过验收。</p></div>'''
-    return shell('会话依据',body,active='projects')
+    timestamp = event['occurred_at']
+    command = f'<pre>{e(event["command"])}</pre>' if event['command'] else ''
+    body = f'''{WORKBENCH_CSS}<div class="academic">
+      <a class="text-link" href="{_link(project['key'])}">← {e(project['name'])}</a>
+      <h1>会话原文</h1>
+      <p class="dim"><time datetime="{e(timestamp)}">{e(timestamp[:10])}</time> · 版本 {event['version']}</p>
+      <article class="source-record"><p class="preserve">{e(event['text'] or event['summary'])}</p>{command}</article>
+      <details class="project-history"><summary>记录详情</summary>
+        <p class="dim">来源：{e(event['agent'])} · {e(timestamp)}</p><code>{e(event['cwd'])}</code>
+        <p class="dim">会话：{e(event['session_id'])} · 记录：{e(event['id'])}</p>
+      </details>
+    </div>'''
+    return shell('会话原文', body, active='projects')
+
+
+def literature_page():
+    body = f'''{WORKBENCH_CSS}<div class="academic" id="literature-main">
+      <a class="text-link" href="/projects">← 项目</a>
+      <h1>查文献</h1>
+      <form class="academic-search" id="literature-search" role="search" method="post" action="/api/v1/brain/sources/retrieve">
+        <input type="search" name="query" required maxlength="1000" autocomplete="off" aria-label="文献关键词" placeholder="主题、关键词或文章标题">
+        <button class="btn" type="submit">搜索</button>
+      </form>
+      <p class="dim">关键词会发送到 Dify 文献库。</p>
+      <p id="literature-status" role="status"></p>
+      <div id="literature-results" class="literature-results"></div>
+    </div><script src="/workspace-assets/literature.js" defer></script>'''
+    return shell('查文献', body, active='literature')

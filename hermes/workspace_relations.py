@@ -44,6 +44,59 @@ def _row(item, *, followup=False):
     return f'''<a class="queue-row" href="{e(entity_url('proposal',item['proposal_id']))}"><div><strong class="record-title">{e(title_for(item))}</strong><span class="record-desc">{e(description_for(item)[:200])}</span>{hints}<div class="record-meta"><span>提交于 {e(str(item.get('created_at') or '')[:10])}</span><span>{e(item.get('source_agent'))}</span></div></div><div>{review_badge(note,outdated=item.get('review_outdated',False))}</div><div class="queue-reviewer">{reviewer}</div></a>'''
 
 
+def review_records(proposals, counts, *, state, query='', page=1, history=False):
+    labels = {
+        'pending': '待入库', 'approved_db_only': '已入库',
+        'approved_for_export': '已批准同步', 'rejected': '已拒绝', 'superseded': '已被替代',
+    }
+    states = [key for key in labels if not history or key != 'pending']
+    selected_state = state if state in ('all', *states) else ('all' if history else 'pending')
+    tab = 'history' if history else 'review'
+    title = '处理历史' if history else '审阅记录'
+    query = query.strip()
+    search = query.casefold()
+
+    def url(target_state=selected_state, target_page=1):
+        return '/proposals?' + urlencode({'tab': tab, 'state': target_state, 'q': query, 'page': target_page})
+
+    records = [item for item in proposals
+               if item['state'] in states and (selected_state == 'all' or item['state'] == selected_state)
+               and search in ' '.join((title_for(item), description_for(item), item['proposal_id'])).casefold()]
+    size = 20
+    last_page = max(1, (len(records) + size - 1) // size)
+    page = min(page, last_page)
+    tabs = []
+    for key in ('all', *states):
+        label = labels.get(key, '全部')
+        count = sum(counts.get(item, 0) for item in states) if key == 'all' else counts.get(key, 0)
+        current = ' aria-current="page"' if key == selected_state else ''
+        tabs.append(f'<a class="pill{" active" if current else ""}" href="{e(url(key))}"{current}>{label} · {count}</a>')
+
+    cards = []
+    for item in records[(page - 1) * size:page * size]:
+        item_id = item['proposal_id']
+        date = str(item.get('created_at') or '')[:10]
+        status = labels[item['state']]
+        cards.append(f'''<a class="queue-row" href="{e(entity_url('proposal', item_id))}" data-proposal-id="{e(item_id)}">
+          <div><strong class="record-title">{e(title_for(item))}</strong>
+            <span class="record-desc">{e(description_for(item)[:180])}</span>
+            <span class="record-meta">提交于 {e(date)}</span></div>
+          <span class="tag">{status}</span>
+        </a>''')
+    previous = f'<a class="btn" href="{e(url(target_page=page - 1))}">上一页</a>' if page > 1 else ''
+    following = f'<a class="btn" href="{e(url(target_page=page + 1))}">下一页</a>' if page < last_page else ''
+    pages = f'<nav class="pagination history-pages" aria-label="翻页"><span>第 {page} / {last_page} 页</span><div>{previous} {following}</div></nav>' if last_page > 1 else ''
+    body = f'''<a class="text-link" href="/proposals">← 待整理</a>
+    <header class="entry-heading page-head"><h1>{title}</h1></header>
+    <form class="filters" action="/proposals" role="search">
+      <input type="hidden" name="tab" value="{tab}"><input type="hidden" name="state" value="{selected_state}">
+      <div class="search"><input type="search" name="q" value="{e(query)}" aria-label="搜索记录" placeholder="搜索记录"><button>搜索</button></div>
+    </form>
+    <nav class="pills" aria-label="按状态筛选">{''.join(tabs)}</nav>
+    <div class="list history-list">{''.join(cards) or '<p class="empty">没有找到记录。</p>'}</div>{pages}'''
+    return shell(title, body, active='proposals')
+
+
 def proposal_queue(*, proposals, counts, query='', bucket='', page=1, v2=None, topic='', view='topics', stale_relations=0, queue='pending', followup_count=0):
     all_items=proposals;reviewed=sum(bool(p.get('editorial_review')) for p in all_items)
     def url(**kw):return '/proposals?'+urlencode({'q':query,'bucket':bucket,'topic':topic,'view':view,'queue':queue,**kw})
@@ -87,5 +140,5 @@ def proposal_queue(*, proposals, counts, query='', bucket='', page=1, v2=None, t
     queue_nav = f'<nav class="pills" aria-label="整理队列"><a class="pill {"active" if queue=="pending" else ""}" href="/proposals?queue=pending">待入库 <span>{int(counts.get("pending",0))}</span></a><a class="pill {"active" if queue=="followup" else ""}" href="/proposals?queue=followup">需要复核 <span>{int(followup_count)}</span></a></nav>'
     followup_hint = '<p class="subtle-note">这些条目已有审批或初审记录，仍有补证、冲突或适用范围需要确认。点开可读具体原因、原文和证据；复核意见与审批状态分别显示。</p>' if queue=='followup' else ''
     page_title = '需要复核' if queue=='followup' else '待整理'
-    body=f'''<header class="page-head"><div><p class="eyebrow">把相关内容放在一起判断</p><h1>{page_title}</h1><p>按问题查看提案，分清重复、冲突和已有结论。</p></div><a class="btn" href="/proposals?tab=flow">处理历史</a></header>{queue_nav}{followup_hint}<div class="mini-stats"><div><strong>{len(all_items)}</strong><span>条待处理</span></div><div><strong>{reviewed}</strong><span>条有初审</span></div><div><strong>{len(all_items)-reviewed}</strong><span>条等待初审</span></div><div><strong>{len(topics)}</strong><span>个已整理主题</span></div></div>{toggle}<form class="filters" action="/proposals" method="get"><div class="search"><input type="search" name="q" value="{e(query)}" aria-label="搜索待整理内容" placeholder="搜索问题、中文摘要或原文"><button>搜索</button></div><input type="hidden" name="queue" value="{e(queue)}"><input type="hidden" name="view" value="{e(view)}"><input type="hidden" name="bucket" value="{e(bucket)}"><select class="filter-select" name="topic" aria-label="主题" onchange="this.form.submit()"><option value="">全部主题</option>{options}</select></form><nav class="pills" aria-label="按初审建议筛选">{''.join(pills)}</nav><p class="subtle-note">关系来自对具体内容的比对。同一主题可以保留不同结论；合并建议不会自动批准或删除记录。{f'有 {stale_relations} 条旧关系因内容变化等待复核。' if stale_relations else ''}</p>{content}{pagination}{f'<section class="panel"><h2>新版提案</h2>{v2_html}</section>' if v2_html else ''}'''
+    body=f'''<header class="page-head"><div><p class="eyebrow">把相关内容放在一起判断</p><h1>{page_title}</h1><p>按问题查看提案，分清重复、冲突和已有结论。</p></div><a class="btn" href="/proposals?tab=history">处理历史</a></header>{queue_nav}{followup_hint}<div class="mini-stats"><div><strong>{len(all_items)}</strong><span>条待处理</span></div><div><strong>{reviewed}</strong><span>条有初审</span></div><div><strong>{len(all_items)-reviewed}</strong><span>条等待初审</span></div><div><strong>{len(topics)}</strong><span>个已整理主题</span></div></div>{toggle}<form class="filters" action="/proposals" method="get"><div class="search"><input type="search" name="q" value="{e(query)}" aria-label="搜索待整理内容" placeholder="搜索问题、中文摘要或原文"><button>搜索</button></div><input type="hidden" name="queue" value="{e(queue)}"><input type="hidden" name="view" value="{e(view)}"><input type="hidden" name="bucket" value="{e(bucket)}"><select class="filter-select" name="topic" aria-label="主题" onchange="this.form.submit()"><option value="">全部主题</option>{options}</select></form><nav class="pills" aria-label="按初审建议筛选">{''.join(pills)}</nav><p class="subtle-note">关系来自对具体内容的比对。同一主题可以保留不同结论；合并建议不会自动批准或删除记录。{f'有 {stale_relations} 条旧关系因内容变化等待复核。' if stale_relations else ''}</p>{content}{pagination}{f'<section class="panel"><h2>新版提案</h2>{v2_html}</section>' if v2_html else ''}'''
     return shell(page_title,body,active='proposals',pending=int(counts.get('pending',0)))

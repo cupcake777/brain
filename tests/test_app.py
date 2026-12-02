@@ -77,7 +77,7 @@ def test_review_html_pages_render_queue_and_detail(tmp_path) -> None:
 
     proposals_page = client.get(queue.headers["location"])
     assert proposals_page.status_code == 200
-    assert "Review" in proposals_page.text
+    assert "<h1>审阅记录</h1>" in proposals_page.text
 
     detail = client.get(f"/review/{proposal_id}")
     assert detail.status_code == 200

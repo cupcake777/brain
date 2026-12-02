@@ -73,11 +73,17 @@ def test_quota_error_contract(tmp_path,monkeypatch):
 
 def test_cookie_auth_requires_csrf(tmp_path,monkeypatch):
     c=client(tmp_path,monkeypatch)
+    assert c.get('/literature', follow_redirects=False).status_code in (303, 307, 401)
     c.post('/login',data={'username':'agent','password':'test-token'},headers={'Origin':'http://testserver'})
+    page=c.get('/literature')
+    assert page.status_code==200 and 'id="literature-search"' in page.text
+    assert 'cloud-secret' not in page.text and DS not in page.text
+    assert not (tmp_path/'quota').exists()
     assert c.post('/api/v1/brain/sources/retrieve',json=PAYLOAD).status_code==403
     assert not (tmp_path/'quota').exists()
     r=c.post('/api/v1/brain/sources/retrieve',json=PAYLOAD,headers={'Origin':'http://testserver'})
     assert r.status_code==200
+    assert r.headers['cache-control']=='no-store'
 
 
 def test_missing_config_does_not_break_startup(tmp_path,monkeypatch):

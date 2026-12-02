@@ -6,6 +6,8 @@ import os
 
 import html as _html
 
+from hermes.branding import BRAND_MARK, FAVICON_LINKS
+
 # ── i18n translations ──────────────────────────────────────────────────────
 _I18N_DICT = {
     "zh": {
@@ -1228,7 +1230,7 @@ document.addEventListener('click',function(e){
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%23c9a96e'/><text x='50' y='72' font-size='60' font-family='sans-serif' font-weight='bold' fill='%230a1628' text-anchor='middle'>B</text></svg>">
+{FAVICON_LINKS}
 <title>{_html.escape(title)}</title>
 <style>{_DARK_CSS}</style>
 <script>var _I18N={_json.dumps(_I18N_DICT, ensure_ascii=False)};function _t(key){{var lang=localStorage.getItem('hermes_lang')||'zh';var dict=_I18N[lang]||_I18N.zh;return dict[key]||key;}}function applyI18n(lang){{if(!lang)lang=localStorage.getItem('hermes_lang')||'zh';var dict=_I18N[lang]||_I18N.zh;document.querySelectorAll('[data-i18n]').forEach(function(el){{var key=el.getAttribute('data-i18n');if(dict[key])el.textContent=dict[key];}});document.querySelectorAll('[data-i18n-ph]').forEach(function(el){{var key=el.getAttribute('data-i18n-ph');if(dict[key])el.placeholder=dict[key];}});var g=document.getElementById('dash-greeting-text');if(g){{var h=new Date().getHours();var name=localStorage.getItem('hermes_display_name')||dict.pf_explorer;g.textContent=(h<12?dict.greeting_morning:h<18?dict.greeting_afternoon:dict.greeting_evening)+dict.time_comma+name;}}}}function switchLang(lang){{localStorage.setItem('hermes_lang',lang);var sel=document.getElementById('lang-select');if(sel)sel.value=lang;applyI18n(lang);}}</script>
@@ -1401,7 +1403,7 @@ document.addEventListener('DOMContentLoaded',function(){{
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%23c9a96e'/><text x='50' y='72' font-size='60' font-family='sans-serif' font-weight='bold' fill='%230a1628' text-anchor='middle'>B</text></svg>">
+{FAVICON_LINKS}
 <title>{_html.escape(title)}</title>
 <style>{_DARK_CSS}</style>
 <script>var _I18N={_json.dumps(_I18N_DICT, ensure_ascii=False)};function _t(key){{var lang=localStorage.getItem('hermes_lang')||'zh';var dict=_I18N[lang]||_I18N.zh;return dict[key]||key;}}function applyI18n(lang){{if(!lang)lang=localStorage.getItem('hermes_lang')||'zh';var dict=_I18N[lang]||_I18N.zh;document.querySelectorAll('[data-i18n]').forEach(function(el){{var key=el.getAttribute('data-i18n');if(dict[key])el.textContent=dict[key];}});document.querySelectorAll('[data-i18n-ph]').forEach(function(el){{var key=el.getAttribute('data-i18n-ph');if(dict[key])el.placeholder=dict[key];}});var g=document.getElementById('dash-greeting-text');if(g){{var h=new Date().getHours();var name=localStorage.getItem('hermes_display_name')||dict.pf_explorer;g.textContent=(h<12?dict.greeting_morning:h<18?dict.greeting_afternoon:dict.greeting_evening)+dict.time_comma+name;}}}}function switchLang(lang){{localStorage.setItem('hermes_lang',lang);var sel=document.getElementById('lang-select');if(sel)sel.value=lang;applyI18n(lang);}}</script>
@@ -2080,63 +2082,148 @@ def review_detail_page(*, proposal: dict) -> str:
 # ---------------------------------------------------------------------------
 
 def login_page(*, error: str = "") -> str:
-    """Render a username/password login form that sets a session cookie."""
-    error_html = f'<div class="login-error">{_html.escape(error)}</div>' if error else ""
-    body = f"""<div class="login-wrapper">
-<div class="login-card">
-  <div class="login-brand">
-    <div class="login-logo">B</div>
-    <h1 class="login-title" data-i18n="login_title">Brain</h1>
-    <div class="login-divider"></div>
-    <p class="login-subtitle" data-i18n="login_subtitle">Knowledge Management System</p>
-  </div>
-  {error_html}
-  <form method="POST" action="/login" class="login-form">
-    <label class="login-label" data-i18n="login_user">Username</label>
-    <div class="login-input-wrap">
-      <svg class="login-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      <input type="text" name="username" autocomplete="username" class="login-input" placeholder="Username" data-i18n-ph="login_user" autofocus>
-    </div>
-    <label class="login-label" data-i18n="login_pass">Password</label>
-    <div class="login-input-wrap">
-      <svg class="login-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <input type="password" name="password" autocomplete="current-password" class="login-input" placeholder="Password" data-i18n-ph="login_pass">
-    </div>
-    <button type="submit" class="login-btn" data-i18n="login_btn">Sign In</button>
-  </form>
-</div>
-</div>"""
-    login_css = """
-<style>
-html,body{height:100%;margin:0;padding:0;overflow:hidden}
-.login-wrapper{display:flex;align-items:center;justify-content:center;min-height:100vh;width:100%;padding:16px;background:#FAF7F2;position:relative;overflow:hidden;box-sizing:border-box}
-.login-wrapper::before{content:'';position:absolute;inset:-50%;background:radial-gradient(ellipse at 30% 20%,rgba(196,163,90,.08) 0%,transparent 50%),radial-gradient(ellipse at 70% 60%,rgba(168,139,62,.06) 0%,transparent 50%);pointer-events:none;animation:auroraDrift 12s ease-in-out infinite alternate}
-@keyframes auroraDrift{0%{transform:translate(0,0) rotate(0deg)}33%{transform:translate(5%,-3%) rotate(1deg)}66%{transform:translate(-3%,5%) rotate(-1deg)}100%{transform:translate(2%,2%) rotate(.5deg)}}
-.login-wrapper::after{content:'';position:absolute;inset:0;background-image:radial-gradient(rgba(0,0,0,.03) 1px,transparent 1px);background-size:30px 30px;pointer-events:none;opacity:.5}
-.login-card{position:relative;z-index:1;background:#FFFFFF;border-radius:var(--r-lg);padding:48px 40px;max-width:420px;width:100%;border:1px solid #D4C8B0;box-shadow:0 2px 8px rgba(0,0,0,.06);animation:fadeIn .5s var(--ease-out)}
-.login-brand{text-align:center;margin-bottom:28px}
-.login-logo{font-size:3rem;font-weight:900;margin-bottom:8px;background:linear-gradient(135deg,#C4A35A,#7c3aed);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:-.02em;animation:slideUp .4s var(--ease-out),glowPulse 3s ease-in-out infinite;line-height:1;filter:drop-shadow(0 0 20px rgba(196,163,90,.3))}
-.login-divider{width:40px;height:2px;background:linear-gradient(90deg,transparent,#C4A35A,transparent);margin:12px auto}
-.login-title{font-size:1.5rem;font-weight:700;margin:0;background:linear-gradient(135deg,#C4A35A,#8B7340);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
-.login-subtitle{font-size:.82rem;color:var(--ink-muted);margin-top:4px;letter-spacing:.02em}
-.login-error{background:rgba(239,68,68,.12);color:var(--danger);padding:10px 14px;border-radius:var(--r-md);font-size:.88rem;text-align:center;margin-bottom:16px;border:1px solid rgba(239,68,68,.3);animation:staggerFade .3s var(--ease-out)}
-.login-form{display:flex;flex-direction:column;gap:4px}
-.login-label{display:block;font-size:.82rem;color:#7A7066;margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em;font-weight:500}
-.login-input-wrap{position:relative;margin-bottom:14px}
-.login-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:#A89E92;pointer-events:none;transition:color var(--duration)}
-.login-input{width:100%;padding:12px 12px 12px 40px;border:1px solid #D4C8B0;border-radius:var(--r-md);background:#FFFFFF;color:#2D2A26;font-size:.95rem;min-height:48px;outline:none;transition:border-color var(--duration),box-shadow var(--duration)}
-.login-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(196,163,90,.2),0 0 20px rgba(196,163,90,.08)}
-.login-input:focus+.login-icon,.login-input:focus~.login-icon{color:var(--primary)}
-.login-input-wrap:focus-within .login-icon{color:var(--primary)}
-.login-btn{width:100%;padding:14px;border:none;border-radius:var(--r-md);background:linear-gradient(135deg,#C4A35A,#A88B3E);color:#fff;font-size:1rem;font-weight:700;cursor:pointer;min-height:48px;transition:all var(--duration) var(--ease-out);margin-top:4px;position:relative;overflow:hidden;letter-spacing:.02em}
-.login-btn::after{content:'';position:absolute;top:0;left:-100%;width:100%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.15),transparent);transition:left .5s ease}
-.login-btn:hover{box-shadow:var(--shadow-md),0 0 30px rgba(196,163,90,.3);border-color:var(--border-hover);transform:translateY(-1px)}
-.login-btn:hover::after{left:100%}
-.login-btn:active{opacity:.85;box-shadow:var(--shadow-sm);transform:translateY(0)}
-</style>
-"""
-    return _page("Brain", login_css + body, show_nav=False)
-
+    alert = f'<p id="login-error" class="error" role="alert">{_html.escape(error)}</p>' if error else ''
+    description = ' aria-describedby="login-error"' if error else ''
+    return f'''<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · Brain</title>
+  {FAVICON_LINKS}
+  <style>
+    :root {{
+      color-scheme: light;
+      --bg: #f7f8fc;
+      --glow: #eae7ff;
+      --panel: #fff;
+      --ink: #20233b;
+      --muted: #555972;
+      --line: #d4d7e4;
+      --accent: #4d3dd0;
+      --accent-hover: #3a2ba9;
+      --focus: #6554e9;
+      --error: #9a2d42;
+      --error-bg: #fff0f2;
+      --shadow: 0 16px 52px #28264f12;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        color-scheme: dark;
+        --bg: #141626;
+        --glow: #242348;
+        --panel: #1e2034;
+        --ink: #f0effb;
+        --muted: #b6b8d2;
+        --line: #525571;
+        --accent: #5847d8;
+        --accent-hover: #4d3cc7;
+        --focus: #ada4ff;
+        --error: #ffd0d8;
+        --error-bg: #4b2534;
+        --shadow: 0 16px 52px #0a0b1859;
+      }}
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: radial-gradient(ellipse at 50% 0%, var(--glow), transparent 68%), var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }}
+    .login-card {{
+      width: min(100%, 400px);
+      padding: clamp(24px, 8vw, 40px);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }}
+    header {{ margin-bottom: 26px; text-align: center; }}
+    .login-mark {{ display: block; margin: 0 auto 10px; image-rendering: pixelated; }}
+    h1 {{ margin: 0; font-size: 27px; letter-spacing: -.03em; }}
+    form {{ display: grid; gap: 16px; }}
+    .field {{ display: grid; gap: 7px; min-width: 0; }}
+    label {{ font-size: 14px; font-weight: 650; }}
+    input, button {{ font: inherit; }}
+    input {{
+      width: 100%;
+      min-height: 46px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      color: var(--ink);
+      background: var(--panel);
+    }}
+    input:focus-visible, button:focus-visible {{ outline: 2px solid var(--focus); outline-offset: 2px; }}
+    button {{ cursor: pointer; }}
+    .password-field {{ position: relative; }}
+    .password-field input {{ padding-inline-end: 69px; }}
+    .password-toggle {{
+      position: absolute;
+      inset: 1px 1px 1px auto;
+      min-width: 62px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+    }}
+    .password-toggle:hover {{ color: var(--ink); }}
+    .submit {{
+      min-height: 46px;
+      margin-top: 4px;
+      border: 0;
+      border-radius: 9px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 680;
+    }}
+    .submit:hover {{ background: var(--accent-hover); }}
+    .error {{ margin: 0; padding: 10px 12px; border-radius: 8px; color: var(--error); background: var(--error-bg); font-size: 14px; }}
+  </style>
+</head>
+<body>
+  <main class="login-card" aria-labelledby="login-heading">
+    <header>
+      <img class="login-mark" src="{BRAND_MARK}" width="72" height="72" alt="">
+      <h1 id="login-heading">登录 Brain</h1>
+    </header>
+    <form action="/login" method="post"{description}>
+      {alert}
+      <div class="field">
+        <label for="login-username">用户名</label>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label for="login-password">密码</label>
+        <div class="password-field">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <button id="show-password" class="password-toggle" type="button" aria-controls="login-password" aria-label="显示密码" hidden>显示</button>
+        </div>
+      </div>
+      <button class="submit" type="submit">登录</button>
+    </form>
+  </main>
+  <script>
+    const password = document.getElementById('login-password');
+    const toggle = document.getElementById('show-password');
+    toggle.hidden = false;
+    toggle.addEventListener('click', () => {{
+      const visible = password.type === 'password';
+      password.type = visible ? 'text' : 'password';
+      toggle.textContent = visible ? '隐藏' : '显示';
+      toggle.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+    }});
+  </script>
+</body>
+</html>'''
 
 # ---------------------------------------------------------------------------
 # Color Palettes Data & Builder (embedded in Gallery)

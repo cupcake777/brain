@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp
 
+from hermes.branding import BRAND_FILES
 from hermes.config import HermesConfig
 from hermes.scoped_auth import ScopedPrincipalRegistry
 
@@ -47,15 +48,12 @@ async def require_bearer(
 
 # Only liveness and login assets are public. Knowledge, exports, dashboard data,
 # and packaged agent assets may contain private material and require auth.
-_PUBLIC_PREFIXES = ("/favicon",)
-_PUBLIC_EXACT = frozenset({"/health", "/login"})
+_PUBLIC_EXACT = frozenset({"/health", "/login", *BRAND_FILES})
 _PAGE_EXTENSIONS = ("", ".html", ".htm")
 
 
 def _is_public(path: str) -> bool:
-    if path in _PUBLIC_EXACT:
-        return True
-    return any(path.startswith(p) for p in _PUBLIC_PREFIXES)
+    return path in _PUBLIC_EXACT
 
 
 def _is_page_request(request: Request) -> bool:

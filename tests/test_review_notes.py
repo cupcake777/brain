@@ -51,6 +51,8 @@ def test_review_is_attributed_and_never_approves_content(setup_workspace):
     assert '内容初审者' in page and 'submitter' in page
     assert '未重新执行历史任务' in page
     assert '有明确触发情境' in page
+    assert page.index('存入记忆库</button>') < page.index('id="proposal-review"') < page.index('来源与适用范围</summary>')
+    assert '<details><summary>更多操作</summary>' in page
 
 
 def test_changes_invalidate_review_and_reject_stale_writer(setup_workspace):

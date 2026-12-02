@@ -57,7 +57,7 @@ All paths are configurable via environment variables with sensible defaults:
 | `HERMES_DB_PATH` | `$SYNC_ROOT/hermes.sqlite3` | SQLite database path |
 | `HERMES_HOME` | `~/.hermes` | Hermes agent home directory |
 | `BRAIN_DATA_DIR` | `./data` | Brain data directory |
-| `BRAIN_PLOTTING_DIR` | (empty) | Plotting gallery static files |
+| `BRAIN_PLOTTING_DIR` | (empty) | Directory containing `catalog.yaml` and its relative Gallery assets. For viz-skills, use `viz-skills/03_plotting-library`. |
 | `BRAIN_XUI_URL` | (empty) | X-UI panel URL (optional) |
 | `BRAIN_XUI_USER` | (empty) | X-UI panel username (optional) |
 | `BRAIN_XUI_PASS` | (empty) | X-UI panel password (optional) |

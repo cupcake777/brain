@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict as _asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from hermes.auth import CSRFMiddleware, DBFailClosedMiddleware, TokenAuthMiddleware
+from hermes.branding import BRAND_DIR, BRAND_FILES
 from hermes.brain_protocol import register_brain_protocol_routes
 from hermes.source_protocol import register_source_protocol_routes
 from hermes.label_gold import register_label_gold_routes
@@ -42,6 +44,7 @@ from hermes.config import HermesConfig
 from hermes.exporter import ExportCompiler
 from hermes.repository import HermesRepository
 from hermes.status import StatusPublisher
+from hermes.password_settings import save_login_password
 from hermes.project_activity import ProjectActivity, project_page
 from hermes.homebase import home_page
 from hermes.academic import AcademicProjects
@@ -70,7 +73,6 @@ from hermes.templates import (
     settings_page,
     vps_fleet_page,
     review_detail_page,
-    review_queue_page,
     security_page,
 )
 
@@ -381,6 +383,17 @@ def create_app(
 
     # -- login routes ----------------------------------------------------------
 
+    def serve_brand_icon(request: Request):
+        filename, media_type = BRAND_FILES[request.url.path]
+        return FileResponse(
+            BRAND_DIR / filename,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    for icon_path in BRAND_FILES:
+        app.add_api_route(icon_path, serve_brand_icon, methods=["GET", "HEAD"], include_in_schema=False)
+
     @app.get("/login", response_class=HTMLResponse, response_model=None)
     def login_get(request: Request):
         if not config.auth_token and not config.auth_username:
@@ -396,7 +409,7 @@ def create_app(
         if _valid_login(username, password):
             resp = RedirectResponse("/", status_code=303)
             return _set_auth_cookie(resp, request)
-        return login_page(error="Invalid username or password")
+        return login_page(error="用户名或密码不正确。")
 
     @app.post("/logout")
     def logout():
@@ -431,16 +444,17 @@ def create_app(
     academic = AcademicProjects(repo.db_path)
     academic.initialize()
 
-    def _render_workbench_page(view="academic") -> str:
-        if view == "all":
-            return home_page(node_counts={}, chart_count=0, health_summary={}, observatory=observatory.snapshot())
-        return academic_ui.index_page(academic.snapshot())
-
     @app.get("/", response_class=HTMLResponse, response_model=None)
-    def root_redirect(request: Request, view: str = Query(default="academic", pattern=r"^(academic|all)$")):
+    @app.get("/overview", response_class=HTMLResponse, response_model=None)
+    def project_home(request: Request, view: str = Query(default="academic", pattern=r"^(academic|all)$")):
         if auth_enabled and not _has_valid_cookie(request):
             return RedirectResponse("/login", status_code=303)
-        return _render_workbench_page(view)
+        if view == "all":
+            return home_page(node_counts={}, chart_count=0, health_summary={}, observatory=observatory.snapshot())
+        target = "/projects"
+        if request.url.query:
+            target += "?" + request.url.query
+        return RedirectResponse(target, status_code=303)
 
     # Operator pages inherit the owner cookie / bearer middleware. Agent-scoped
     # tokens are intentionally not granted this cross-project listing.
@@ -452,12 +466,20 @@ def create_app(
                       view: str = Query(default="academic", pattern=r"^(academic|all)$")):
         if view == "all":
             return observatory_page(observatory.snapshot(), mode="projects", query=q)
-        return academic_ui.index_page(academic.snapshot(), machine=machine, mode="projects", query=q)
+        return academic_ui.index_page(academic.snapshot(), machine=machine, query=q)
 
     @app.get("/locations", response_class=HTMLResponse)
     def academic_locations(q: str = Query(default="", max_length=200)):
         from hermes.academic import StorageLocations
         return academic_ui.locations_page(StorageLocations(repo.db_path).snapshot(), query=q)
+
+    @app.get("/literature", response_class=HTMLResponse)
+    def literature_search() -> str:
+        return academic_ui.literature_page()
+
+    @app.get("/start", response_class=HTMLResponse)
+    def academic_practice() -> str:
+        return academic_ui.practice_page()
 
     @app.get("/api/workspace/academic")
     def academic_data(response: Response):
@@ -465,11 +487,12 @@ def create_app(
         return academic.snapshot()
 
     @app.get("/academic/projects/{key}", response_class=HTMLResponse)
-    def academic_project(key: str, saved: str = ""):
+    def academic_project(key: str, saved: str = "", write: bool = False, edit: str = Query(default="", max_length=64)):
         project = academic.project(key)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
-        return academic_ui.project_page(project, message="已保存，原始依据与旧版记录继续保留。" if saved == "1" else "")
+        message = {"draft": "已存为草稿。", "recorded": "步骤已保存。", "1": "已保存。"}.get(saved, "")
+        return academic_ui.project_page(project, message=message, write=write, edit=edit)
 
     @app.get("/academic/projects/{key}/evidence/{identity}/{version}", response_class=HTMLResponse)
     def academic_evidence(key: str, identity: str, version: int):
@@ -489,6 +512,10 @@ def create_app(
                            state: str = Form(default="draft", max_length=20)):
         if academic.project(key) is None:
             raise HTTPException(status_code=404, detail="project not found")
+        automatic_state = state == "auto"
+        if automatic_state:
+            complete = all(value.strip() for value in (input_text, operation_text, output_text, version_note))
+            state = "recorded" if complete else "draft"
         try:
             academic.save_step(key, title=title, input_text=input_text, operation_text=operation_text,
                                output_text=output_text, version_note=version_note, note=note,
@@ -497,7 +524,7 @@ def create_app(
             return HTMLResponse(academic_ui.project_page(academic.project(key), message=str(exc),
                 unsaved=dict(id=replaces, title=title, input_text=input_text, operation_text=operation_text,
                              output_text=output_text, version_note=version_note, note=note)), status_code=422)
-        return RedirectResponse(f"/academic/projects/{key}?saved=1", status_code=303)
+        return RedirectResponse(f"/academic/projects/{key}?saved={state if automatic_state else '1'}", status_code=303)
 
     @app.get("/api/workspace/observatory")
     def observatory_data(response: Response):
@@ -555,12 +582,6 @@ def create_app(
     opening_dir = Path(__file__).with_name("opening")
     if opening_dir.is_dir():
         app.mount("/opening", StaticFiles(directory=opening_dir, html=True), name="opening")
-
-    @app.get("/overview", response_class=HTMLResponse, response_model=None)
-    def overview_page(request: Request, view: str = Query(default="academic", pattern=r"^(academic|all)$")):
-        if auth_enabled and not _has_valid_cookie(request):
-            return RedirectResponse("/login", status_code=303)
-        return _render_workbench_page(view)
 
     @app.get("/design/cassette", response_class=HTMLResponse, response_model=None)
     def cassette_design_page(request: Request) -> str | RedirectResponse:
@@ -1435,11 +1456,11 @@ def create_app(
 
     @app.get("/review/approved", response_class=HTMLResponse)
     def review_approved_redirect():
-        return RedirectResponse("/proposals?tab=review", status_code=301)
+        return RedirectResponse("/proposals?tab=history&state=approved_db_only", status_code=301)
 
     @app.get("/review/rejected", response_class=HTMLResponse)
     def review_rejected_redirect():
-        return RedirectResponse("/proposals?tab=review", status_code=301)
+        return RedirectResponse("/proposals?tab=history&state=rejected", status_code=301)
 
     # ------------------------------------------------------------------
     # HTML pages – review detail
@@ -1827,7 +1848,7 @@ def create_app(
         page: int = Query(default=1, ge=1),
         queue: str = Query(default="pending", pattern="^(pending|followup)$"),
     ) -> str:
-        if tab not in {"inbox", "v2", "flow", "review", "knowledge"}:
+        if tab not in {"inbox", "v2", "flow", "review", "history", "knowledge"}:
             tab = "inbox"
         if tab == "inbox":
             snapshot = editorial_relations.snapshot()
@@ -1871,16 +1892,10 @@ def create_app(
             return workspace_relations.proposal_queue(proposals=items, counts=repo.counts_by_state(), query=q, bucket=bucket, page=page, v2=v2, topic=topic, view=view, stale_relations=snapshot["stale"], queue=queue, followup_count=len(followup))
         if tab == "v2" and config.brain_v2_enabled:
             return v2_proposal_queue(request)
-        if tab == "review":
-            counts = repo.counts_by_state()
-            if state == "all":
-                proposals = repo.list_proposals_ordered()
-            else:
-                proposals = repo.list_proposals_by_state(state)
-            return review_queue_page(
-                proposals=proposals,
-                counts=counts,
-                active_state=state,
+        if tab in {"review", "history"}:
+            return workspace_relations.review_records(
+                review_notes.attach("proposal", repo.list_proposals_ordered()),
+                repo.counts_by_state(), state=state, query=q, page=page, history=tab == "history",
             )
         overview = repo.proposal_lifecycle_overview()
         graph_data = repo.get_knowledge_graph(limit=300)
@@ -2444,8 +2459,10 @@ def create_app(
 
     @app.get("/gallery", response_class=HTMLResponse)
     def gallery_route() -> str:
-        charts = [_catalog_chart_for_render(chart) for chart in _load_catalog().get("charts", [])]
-        return gallery_page(charts=charts)
+        charts = _load_catalog().get("charts", [])
+        allowed = _gallery_asset_allowlist(charts=charts)
+        rendered = [_catalog_chart_for_render(chart, allowed=allowed) for chart in charts]
+        return gallery_page(charts=rendered)
 
 
     def _safe_gallery_relative_path(value: object) -> str | None:
@@ -2458,11 +2475,12 @@ def create_app(
             return None
         return candidate.as_posix()
 
-    def _gallery_asset_allowlist() -> set[str]:
+    def _gallery_asset_allowlist(*, charts: list[dict] | None = None) -> set[str]:
         allowed: set[str] = set()
-        catalog = _load_catalog()
+        if charts is None:
+            charts = _load_catalog().get("charts", [])
         chart_names: set[str] = set()
-        for chart in catalog.get("charts", []):
+        for chart in charts:
             chart_name = str(chart.get("name", ""))
             if chart_name:
                 chart_names.add(chart_name)
@@ -2497,9 +2515,13 @@ def create_app(
             pass
         return allowed
 
-    def _safe_gallery_file(relative: str | None) -> Path | None:
+    def _safe_gallery_file(relative: str | None, *, allowed: set[str] | None = None) -> Path | None:
         """Resolve an allowlisted gallery file beneath the private gallery root."""
-        if relative is None or relative not in _gallery_asset_allowlist():
+        if relative is None:
+            return None
+        if allowed is None:
+            allowed = _gallery_asset_allowlist()
+        if relative not in allowed:
             return None
         root = _PLOTTING_STATIC.resolve()
         target = (root / relative).resolve()
@@ -2526,23 +2548,21 @@ def create_app(
     def gallery_static_root():
         raise HTTPException(status_code=404, detail="gallery asset not found")
 
-    def _catalog_chart_for_render(chart: dict) -> dict:
+    def _catalog_chart_for_render(chart: dict, *, allowed: set[str]) -> dict:
         """Remove catalog asset references that are absent or unsafe to display."""
         rendered = dict(chart)
         for key in ("demo", "interactive"):
             relative = _safe_gallery_relative_path(rendered.get(key))
-            if _safe_gallery_file(relative) is None:
+            if _safe_gallery_file(relative, allowed=allowed) is None:
                 rendered[key] = ""
         return rendered
 
     @app.get("/gallery/{chart_name}", response_class=HTMLResponse)
     def gallery_detail_route(chart_name: str) -> str:
-        chart = next(
-            (entry for entry in _load_catalog().get("charts", []) if entry.get("name") == chart_name),
-            None,
-        )
+        charts = _load_catalog().get("charts", [])
+        chart = next((entry for entry in charts if entry.get("name") == chart_name), None)
         return gallery_detail_page(
-            chart=_catalog_chart_for_render(chart) if chart else None,
+            chart=_catalog_chart_for_render(chart, allowed=_gallery_asset_allowlist(charts=charts)) if chart else None,
             chart_name=chart_name,
         )
 
@@ -3130,48 +3150,27 @@ def create_app(
                 f.result()
         return results
 
+    password_change_lock = Lock()
+
     @app.post("/settings/password")
     def settings_password(request: Request, current_password: str = Form(""), new_password: str = Form(""), confirm_password: str = Form("")):
         if not config.auth_username:
             return HTMLResponse(_settings_page(error="当前使用访问令牌登录，令牌由服务配置管理"), status_code=400)
-        if current_password != config.auth_password:
-            return HTMLResponse(_settings_page(error="当前密码不正确"), status_code=400)
-        if new_password != confirm_password:
-            return HTMLResponse(_settings_page(error="两次输入的新密码不一致"), status_code=400)
-        if len(new_password) < 6:
-            return HTMLResponse(_settings_page(error="密码至少6个字符"), status_code=400)
-        # Browser login credentials and agent access tokens have separate lifetimes.
-        object.__setattr__(config, "auth_password", new_password)
-        # Also write to .env for persistence (store plaintext — .env is not a secrets vault,
-        # and _valid_login compares plaintext, so storing a hash here would break login after restart)
-        try:
-            # Determine env file path: HERMES_ENV_FILE env var, or well-known secret path, or legacy
-            import os as _os
-            env_path = None
-            if _os.environ.get("HERMES_ENV_FILE"):
-                env_path = Path(_os.environ["HERMES_ENV_FILE"]).resolve()
-            elif (sync_root / ".." / ".secrets" / "hermes-serve.env").exists():
-                env_path = (sync_root / ".." / ".secrets" / "hermes-serve.env").resolve()
-            else:
-                env_path = (sync_root / ".." / ".env").resolve()
-
-            if env_path and env_path.exists():
-                lines = []
-                with open(env_path) as f:
-                    for line in f:
-                        stripped = line.rstrip("\n")
-                        # Update HERMES_PASSWORD (primary key in secrets file)
-                        if stripped.startswith("HERMES_PASSWORD="):
-                            lines.append(f"HERMES_PASSWORD={new_password}\n")
-                        # Update legacy HERMES_AUTH_PASSWORD if present
-                        elif stripped.startswith("HERMES_AUTH_PASSWORD="):
-                            lines.append(f"HERMES_AUTH_PASSWORD={new_password}\n")
-                        else:
-                            lines.append(line)
-                with open(env_path, "w") as f:
-                    f.writelines(lines)
-        except Exception:
-            pass
+        with password_change_lock:
+            if current_password != config.auth_password:
+                return HTMLResponse(_settings_page(error="当前密码不正确"), status_code=400)
+            if new_password != confirm_password:
+                return HTMLResponse(_settings_page(error="两次输入的新密码不一致"), status_code=400)
+            if len(new_password) < 6:
+                return HTMLResponse(_settings_page(error="密码至少6个字符"), status_code=400)
+            if any(ch in new_password for ch in "\0\r\n"):
+                return HTMLResponse(_settings_page(error="密码中请勿使用换行符或空字符"), status_code=400)
+            try:
+                save_login_password(sync_root, new_password)
+            except (OSError, UnicodeError):
+                return HTMLResponse(_settings_page(error="密码保存失败，当前密码仍可使用"), status_code=503)
+            # Browser login credentials and agent access tokens have separate lifetimes.
+            object.__setattr__(config, "auth_password", new_password)
         return _set_auth_cookie(HTMLResponse(_settings_page(success="密码已更新")), request)
 
     # ------------------------------------------------------------------

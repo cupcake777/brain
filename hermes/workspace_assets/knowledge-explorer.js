@@ -6,6 +6,14 @@
   const byKey = new Map(data.nodes.map(node => [node.key, node]));
   const root = byKey.get(data.root);
   const section = document.getElementById('knowledge-exploration');
+  const disclosure = document.getElementById('entry-exploration');
+  function revealLinkedSection() {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (!disclosure || !section.contains(target) || disclosure.open) return;
+    disclosure.open = true;
+    target.scrollIntoView({block:'start'});
+  }
+  window.addEventListener('hashchange', revealLinkedSection);
   const canvas = document.getElementById('kx-canvas');
   const filter = document.getElementById('kx-relation-type');
   const more = document.getElementById('kx-more');
@@ -242,4 +250,5 @@
     if(edge) edge.focus({preventScroll:true});
   }));
   draw();
+  revealLinkedSection();
 })();
