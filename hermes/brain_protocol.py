@@ -254,7 +254,7 @@ def register_brain_protocol_routes(
         }
 
     @app.post("/api/v1/brain/propose")
-    async def brain_protocol_propose(body: dict[str, Any]) -> JSONResponse:
+    async def brain_protocol_propose(body: dict[str, Any], request: Request) -> JSONResponse:
         summary = _text(body.get("summary"), field="summary", maximum=300, required=True)
         observation = _text(body.get("observation"), field="observation", maximum=4000, required=True)
         why = _text(body.get("why_it_matters"), field="why_it_matters", maximum=2000, required=True)
@@ -265,6 +265,17 @@ def register_brain_protocol_routes(
         scope = _text(body.get("scope", "global"), field="scope", maximum=100) or "global"
         source_agent = _text(body.get("agent", "portable-agent"), field="agent", maximum=120) or "portable-agent"
         source_host = _text(body.get("host_hash", "unknown"), field="host_hash", maximum=128) or "unknown"
+        submitter = scoped_registry.authenticate(request, permission='proposals:write') if scoped_registry else None
+        if scoped_registry and scoped_registry.record_for_request(request) and submitter is None:
+            raise HTTPException(403, 'proposal project is outside the credential scope')
+        session_id = _text(body.get('session_id'), field='session_id', maximum=200)
+        if submitter:
+            from hermes.proposal_followup import bind_submitter
+            from hermes.sensitive import SensitiveContentError, default_gate
+            try:
+                default_gate().check(session_id, field='proposal_session_id')
+            except SensitiveContentError as exc:
+                raise HTTPException(422, 'payload rejected by privacy gate') from exc
         domain = _text(body.get("domain", ""), field="domain", maximum=80)
         if category not in VALID_CATEGORIES:
             raise HTTPException(status_code=400, detail=f"category must be one of {sorted(VALID_CATEGORIES)}")
@@ -308,6 +319,7 @@ def register_brain_protocol_routes(
             domain=assign_lane(hinted=domain, project_key=project, text=lane_text(summary, observation, memory)),
             environment=environment,
             origin_environment=origin_environment,
+            before_publish=(lambda proposal_id: bind_submitter(repo, proposal_id, submitter, session_id)) if submitter else None,
         )
         return JSONResponse(status_code=202, content={
             "schema": 1,

@@ -154,6 +154,10 @@ class ScopedPrincipalRegistry:
             permission = "proposals:read"
         elif path == "/api/v1/brain/propose":
             permission = "proposals:write"
+        elif (path == '/api/v1/brain/evidence-requests' and method == 'GET') or (
+            path.startswith('/api/v1/brain/evidence-requests/') and path.endswith('/reply') and method == 'POST'
+        ):
+            permission = 'proposals:write'
         elif path == "/api/v1/brain/finalize":
             permission = "outcomes:write"
         elif path == "/api/v1/brain/sources/retrieve":
@@ -161,3 +165,12 @@ class ScopedPrincipalRegistry:
         elif path in {"/api/v1/brain/retrieve", "/api/v1/brain/environment-export"} and method == "POST":
             permission = "knowledge:read"
         return permission is not None and permission in row["permissions"]
+
+    def can_reply(self, *, actor: str, workspace: str, project: str) -> bool:
+        try:
+            records = self._load()
+        except ScopedAuthError:
+            return False
+        return any(row['actor'] == actor and row['workspace'] == workspace and
+                   'proposals:write' in row['permissions'] and
+                   (project in row['projects'] or '*' in row['projects']) for row in records)

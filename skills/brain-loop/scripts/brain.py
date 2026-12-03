@@ -107,12 +107,16 @@ def request(
     payload: dict[str, Any] | None = None,
     write: bool = False,
     optional_auth: bool = False,
+    timeout: float = 20,
+    project: str = "",
 ) -> dict[str, Any]:
     from urllib.parse import urlparse
 
     origin = api_url()
     use_tls = urlparse(origin).scheme.casefold() == "https"
     headers = {"Accept": "application/json", "User-Agent": "brain-loop-skill/1.0"}
+    if project:
+        headers["X-Brain-Project"] = project
     data = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -128,7 +132,7 @@ def request(
             headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(f"{origin}{path}", data=data, headers=headers, method="POST" if payload is not None else "GET")
     try:
-        kwargs: dict[str, Any] = {"timeout": 20}
+        kwargs: dict[str, Any] = {"timeout": timeout}
         if use_tls:
             ca_bundle = resolve_ca_bundle()
             if ca_bundle is not None:
@@ -255,7 +259,12 @@ def command_propose(args: argparse.Namespace) -> dict[str, Any]:
     payload.setdefault("agent", os.environ.get("BRAIN_AGENT", "brain-loop-skill"))
     payload.setdefault("host_hash", host_hash())
     payload.setdefault("origin_environment", environment_context())
-    result = request("/api/v1/brain/propose", write=True, payload=payload)
+    session_id = resolve_session_id(getattr(args, 'session_id', ''))
+    if session_id:
+        payload['session_id'] = session_id
+    project = evidence_project()
+    request_options = {'project': project} if project else {}
+    result = request("/api/v1/brain/propose", write=True, payload=payload, **request_options)
     if not args.wait:
         return result
     proposal_id = str(result.get("proposal_id", "")).strip()
@@ -278,6 +287,45 @@ def command_propose(args: argparse.Namespace) -> dict[str, Any]:
 
 def command_proposal_status(args: argparse.Namespace) -> dict[str, Any]:
     return request(f"/api/v1/brain/proposals/{args.proposal_id}", write=True)
+
+
+def evidence_project() -> str:
+    return _first_nonempty(os.environ.get('BRAIN_REVIEW_PROJECT', ''), _read_config('review-project'))
+
+
+def command_evidence_inbox(_: argparse.Namespace) -> dict[str, Any]:
+    return request('/api/v1/brain/evidence-requests', write=True, project=evidence_project())
+
+
+def command_evidence_reply(args: argparse.Namespace) -> dict[str, Any]:
+    from uuid import UUID
+    try:
+        request_id = str(UUID(args.request_id))
+    except ValueError as exc:
+        raise RuntimeError('invalid evidence request ID') from exc
+    payload = json.loads(Path(args.file).read_text(encoding='utf-8'))
+    if not isinstance(payload, dict):
+        raise RuntimeError('evidence reply must contain a JSON object')
+    if session_id := resolve_session_id(args.session_id):
+        payload['session_id'] = session_id
+    return request(f'/api/v1/brain/evidence-requests/{request_id}/reply', write=True,
+                   payload=payload, project=evidence_project())
+
+
+def evidence_prompt() -> str:
+    """Give the agent a small reminder without injecting stored review text."""
+    try:
+        if not _first_nonempty(os.environ.get('BRAIN_URL', ''), _read_config('url')) or not resolve_token():
+            return ''
+        result = request('/api/v1/brain/evidence-requests', write=True, timeout=1.0, project=evidence_project())
+    except (RuntimeError, OSError, ValueError):
+        return ''
+    if isinstance(result, dict) and result.get('items'):
+        return ('Brain has evidence requests assigned to this Agent. Load the Brain Loop skill, '
+                'run its evidence-inbox command, and check the listed evidence in the project, when accessible. '
+                'Reply on the same request using evidence-reply with an exact sanitized excerpt or what you checked '
+                'and could not find. Keep work within the current project permissions.')
+    return ''
 
 
 def command_finalize(args: argparse.Namespace) -> dict[str, Any]:
@@ -351,11 +399,20 @@ def parser() -> argparse.ArgumentParser:
     propose.add_argument("--wait", action="store_true")
     propose.add_argument("--timeout", type=positive_float, default=90.0)
     propose.add_argument("--poll-interval", type=positive_float, default=1.0)
+    propose.add_argument('--session-id', default='')
     propose.set_defaults(handler=command_propose)
 
     proposal_status = sub.add_parser("proposal-status")
     proposal_status.add_argument("proposal_id")
     proposal_status.set_defaults(handler=command_proposal_status)
+
+    inbox = sub.add_parser('evidence-inbox')
+    inbox.set_defaults(handler=command_evidence_inbox)
+    reply = sub.add_parser('evidence-reply')
+    reply.add_argument('request_id')
+    reply.add_argument('file')
+    reply.add_argument('--session-id', default='')
+    reply.set_defaults(handler=command_evidence_reply)
 
     finalize = sub.add_parser("finalize")
     finalize.add_argument("--session-id", default="",

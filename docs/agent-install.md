@@ -216,3 +216,9 @@ schema migration is needed. Update the complete skill package when refreshing
 an existing installation. Hermes, Codex, Claude Code and the skill manifest all
 publish version `1.4.3`; use each client's existing update flow and start a new
 session if its loaded instructions are cached.
+
+## Proposal evidence follow-up (1.4.4)
+
+An owner can open a proposal and use **派给 Agent 补证**. On V1, recording a `verify` review also queues a request automatically when the original submission used a scoped token. The server binds new V1 submissions to that token's Agent, workspace, and project. The Brain Loop client includes the original session ID when available. For imported proposals without an authenticated submitter, select the Agent that owns the project. V2 proposals can use the same form and inbox.
+
+Install or update Brain Loop on the receiving Agent. Hermes adds a reminder when building the prompt for a real session. Codex and Claude Code check the inbox when a user prompt arrives. Agents do not start an idle or archived conversation to handle a request. The Agent needs its own scoped token with `proposals:write` and access to the assigned project. Set `BRAIN_REVIEW_PROJECT` if the assigned project differs from the token's default. For manual-mode integrations use `brain.py evidence-inbox` and `brain.py evidence-reply`. The reply appears on the original proposal for review.

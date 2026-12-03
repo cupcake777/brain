@@ -135,7 +135,7 @@ def knowledge_index(*, nodes: list[dict], counts: dict, query: str = '', topic: 
     return shell('经验库', body, active='knowledge')
 
 
-def proposal_detail(*, proposal: dict, environment: dict | None = None) -> str:
+def proposal_detail(*, proposal: dict, environment: dict | None = None, evidence_panel: str = '') -> str:
     note=proposal.get('editorial_review');pid=str(proposal['proposal_id']);safe_id=quote(pid,safe='');state=str(proposal.get('state'))
     title=title_for(proposal)
     if note:
@@ -178,6 +178,7 @@ def proposal_detail(*, proposal: dict, environment: dict | None = None) -> str:
         <section class="panel"><h2>这条经验讲什么</h2><p class="detail-text">{e(preview)}</p>{full_lead}</section>
         {decision}
         <section id="proposal-review" aria-label="初审与证据">{review}{sections}</section>
+        {evidence_panel}
         {relationships}
         <a class="text-link" href="/review/{e(safe_id)}?view=raw">编辑结构化原文 →</a>
       </div>

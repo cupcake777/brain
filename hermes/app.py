@@ -89,6 +89,8 @@ def create_app(
     exporter = exporter or ExportCompiler(repo=repo, sync_root=sync_root)
     status_publisher = StatusPublisher(repo=repo, sync_root=sync_root)
     app = FastAPI(title="Brain")
+    from hermes import proposal_followup
+    proposal_followup.initialize(repo)
     review_notes = ReviewNotes(repo)
     editorial_relations = EditorialRelations(repo, review_notes)
     scoped_registry = (
@@ -359,6 +361,9 @@ def create_app(
                     f"<h2>Edit draft</h2><textarea id='lesson'>{lesson}</textarea>"
                     "<button onclick='saveLesson()'>Save draft</button>"
                 )
+            with repo._connect() as conn:
+                current = proposal_followup.target(conn, 'v2', str(proposal['id']))
+                evidence_panel = proposal_followup.review_panel(conn, 'v2', str(proposal['id']), current) if current else ''
             return (
                 "<!doctype html><meta charset='utf-8'><title>V2 Proposal</title>"
                 "<style>body{font:16px sans-serif;max-width:900px;margin:40px auto}"
@@ -369,6 +374,7 @@ def create_app(
                 f"<h2>Action</h2><pre>{action}</pre><h2>Result</h2><pre>{result}</pre>"
                 f"<h2>Lesson</h2><pre id='lesson-preview'>{lesson}</pre>{editor}"
                 f"<p id='status'></p><div>{buttons}</div>"
+                f"{evidence_panel}"
                 "<script>"
                 f"const pid={str(proposal['id'])!r}, version={version};"
                 "function show(x){document.getElementById('status').textContent=x;}"
@@ -1478,6 +1484,12 @@ def create_app(
         from hermes.environment_scope import get_scope
         with repo._connect() as connection:
             environment = get_scope(connection, "proposal", proposal_id)
+            current = proposal_followup.target(connection, 'v1', proposal_id)
+            note = proposal.get('editorial_review') or {}
+            evidence_panel = proposal_followup.review_panel(
+                connection, 'v1', proposal_id, current,
+                note.get('next_step', '') if note.get('disposition') == 'verify' else '',
+            ) if current else ''
             if not environment["server_id"]:
                 linked = connection.execute(
                     "SELECT knowledge_id FROM proposal_knowledge_links WHERE proposal_id=?", (proposal_id,)
@@ -1486,7 +1498,7 @@ def create_app(
                     inherited = get_scope(connection, "knowledge", linked["knowledge_id"])
                     if inherited["server_id"]:
                         environment = inherited
-        return experience_ui.proposal_detail(proposal=proposal, environment=environment)
+        return experience_ui.proposal_detail(proposal=proposal, environment=environment, evidence_panel=evidence_panel)
 
     # ------------------------------------------------------------------
     # HTML pages – knowledge tree
@@ -3177,6 +3189,7 @@ def create_app(
     # Portable Brain loop protocol + installable skill package
     # ------------------------------------------------------------------
     register_brain_protocol_routes(app, repo=repo, sync_root=sync_root, scoped_registry=scoped_registry)
+    proposal_followup.register_routes(app, repo, scoped_registry, owner_auth_enabled=auth_enabled)
     register_source_protocol_routes(app, config=config, session_cookie_value=_make_cookie_value(), scoped_registry=scoped_registry)
 
     # ------------------------------------------------------------------

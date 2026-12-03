@@ -26,6 +26,15 @@ def _prompt_section(session_info: Mapping[str, object]) -> str:
         f"Use session_id={json.dumps(session_id, ensure_ascii=False)} for retrieval and finalization. "
         if session_id else "Pass the real session ID for retrieval and finalization. "
     )
+    if session_id:
+        evidence_path = ADAPTER.with_name('brain.py')
+        spec = importlib.util.spec_from_file_location('brain_hermes_evidence_client', evidence_path)
+        if spec and spec.loader:
+            client = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(client)
+            reminder = client.evidence_prompt()
+            if reminder:
+                session_hint += reminder + ' '
     return (
         "Brain shared experience is available through the plugin skill `brain:brain-loop`. "
         "For substantial debugging, configuration, or reusable decisions, load that skill. "

@@ -20,6 +20,7 @@ continues if it is not, but it never logs the token itself.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -124,11 +125,17 @@ def _apply_credentials(host: str) -> None:
 
 def main() -> int:
     command = sys.argv[1] if len(sys.argv) > 1 else "hook"
-    if command not in {"hook", "flush", "flush-background"}:
-        print("usage: brain_hook_launcher.py [hook <host> | flush | flush-background]", file=sys.stderr)
+    if command not in {"hook", "flush", "flush-background", "evidence-prompt"}:
+        print("usage: brain_hook_launcher.py [hook <host> | flush | flush-background | evidence-prompt <host>]", file=sys.stderr)
         return 2
-    host = sys.argv[2] if command == "hook" and len(sys.argv) > 2 else "claude-code"
+    host = sys.argv[2] if command in {'hook', 'evidence-prompt'} and len(sys.argv) > 2 else 'claude-code'
     _apply_credentials(host)
+    if command == 'evidence-prompt':
+        import brain
+        context = brain.evidence_prompt()
+        if context:
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': context}}))
+        return 0
     if command == "hook":
         return adapter.main_argv(["hook", "--source", host, "--drain"])
     if command == "flush-background":

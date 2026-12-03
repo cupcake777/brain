@@ -36,7 +36,8 @@ class ReviewNotes:
         with self.repo._connect() as conn:
             return self._digest(kind, item, conn)
 
-    def _digest(self, kind: str, item: dict, conn) -> str:
+    @staticmethod
+    def _digest(kind: str, item: dict, conn) -> str:
         fields = _FIELDS[kind]
         payload = {field: item.get(field, "") for field in fields}
         entity_id = str(item.get("proposal_id") if kind == "proposal" else item.get("id"))
@@ -86,4 +87,17 @@ class ReviewNotes:
                 title_zh, summary_zh, disposition, reasoning, next_step, related_id,
                 "submitted_text_only", datetime.now(timezone.utc).isoformat(),
             ))
+            if kind == 'proposal' and disposition == 'verify' and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='proposal_submitters'"
+            ).fetchone():
+                from hermes.proposal_followup import enqueue, recipient, target
+                from hermes.sensitive import SensitiveContentError, default_gate
+                assignee = recipient(conn, 'v1', entity_id)
+                if assignee and target(conn, 'v1', entity_id)['active'] and 0 < len(next_step.strip()) <= 2400:
+                    try:
+                        default_gate().check(next_step, field='proposal_evidence_followup')
+                    except SensitiveContentError:
+                        pass  # Preserve the owner note without forwarding sensitive text.
+                    else:
+                        enqueue(conn, 'v1', entity_id, expected_digest, assignee, next_step.strip(), reviewer)
         return record_id

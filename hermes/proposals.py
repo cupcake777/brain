@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,6 +73,7 @@ class ProposalWriter:
         domain: str = "",
         environment: dict | None = None,
         origin_environment: dict | None = None,
+        before_publish: Callable[[str], None] | None = None,
     ) -> Path:
         proposal_id = str(uuid.uuid4())
         tmp_path = self.inbox_dir / f".tmp-{proposal_id}.md"
@@ -116,7 +118,13 @@ class ProposalWriter:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        tmp_path.rename(final_path)
+        try:
+            if before_publish:
+                before_publish(proposal_id)
+            tmp_path.rename(final_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
         return final_path
 
 
