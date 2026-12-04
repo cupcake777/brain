@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import os
 
 from hermes.retrieval_lexical import query_terms, term_coverage, required_coverage
 
@@ -100,6 +101,8 @@ class ThoughtChain:
 
 
 class HermesRepository:
+    _EMBEDDING_TABLES = ("entity_embeddings", "entity_embeddings_v2")
+
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -241,6 +244,21 @@ class HermesRepository:
                 );
                 CREATE INDEX IF NOT EXISTS idx_embeddings_status
                     ON entity_embeddings(entity_type, status);
+
+                CREATE TABLE IF NOT EXISTS entity_embeddings_v2 (
+                    entity_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    text_hash TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    dimension INTEGER NOT NULL DEFAULT 0,
+                    vector BLOB,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    error TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (entity_type, entity_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_embeddings_v2_status
+                    ON entity_embeddings_v2(entity_type, status);
 
                 CREATE TABLE IF NOT EXISTS proposal_knowledge_links (
                     proposal_id TEXT PRIMARY KEY,
@@ -986,6 +1004,10 @@ class HermesRepository:
                 "DELETE FROM entity_embeddings WHERE entity_type = 'knowledge' AND entity_id = ?",
                 (node_id,),
             )
+            connection.execute(
+                "DELETE FROM entity_embeddings_v2 WHERE entity_type = 'knowledge' AND entity_id = ?",
+                (node_id,),
+            )
             return cursor.rowcount > 0
 
     # -----------------------------------------------------------------------
@@ -1025,6 +1047,15 @@ class HermesRepository:
         import hashlib
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
+    @classmethod
+    def _embedding_table(cls) -> str:
+        table = os.environ.get("BRAIN_EMBEDDING_TABLE", "entity_embeddings").strip()
+        if table not in cls._EMBEDDING_TABLES:
+            raise ValueError(
+                "BRAIN_EMBEDDING_TABLE must be entity_embeddings or entity_embeddings_v2"
+            )
+        return table
+
     def _store_embedding(
         self,
         entity_type: str,
@@ -1041,9 +1072,10 @@ class HermesRepository:
         now = datetime.now(timezone.utc).isoformat()
         blob = vector_to_blob(vector) if vector is not None else None
         dimension = len(vector) if vector is not None else 0
+        table = self._embedding_table()
         with self._connect() as connection:
             connection.execute(
-                """INSERT INTO entity_embeddings
+                f"""INSERT INTO {table}
                    (entity_type, entity_id, text_hash, model, dimension, vector, status, error, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(entity_type, entity_id) DO UPDATE SET
@@ -1068,12 +1100,20 @@ class HermesRepository:
         config = provider_config()
         model = str(config["model"])
         text_hash = self._embedding_hash(text)
+        table = self._embedding_table()
         with self._connect() as connection:
             existing = connection.execute(
-                "SELECT text_hash, model, status FROM entity_embeddings WHERE entity_type = ? AND entity_id = ?",
+                f"SELECT text_hash, model, dimension, status FROM {table} WHERE entity_type = ? AND entity_id = ?",
                 (entity_type, entity_id),
             ).fetchone()
-        if existing and existing["text_hash"] == text_hash and existing["model"] == model and existing["status"] == "ready":
+        expected_dimension = int(config.get("dimensions", 0) or 0)
+        if (
+            existing
+            and existing["text_hash"] == text_hash
+            and existing["model"] == model
+            and (not expected_dimension or int(existing["dimension"]) == expected_dimension)
+            and existing["status"] == "ready"
+        ):
             return True
         if not config["enabled"]:
             self._store_embedding(entity_type, entity_id, text_hash, model, vector=None, status="pending")
@@ -1101,6 +1141,7 @@ class HermesRepository:
         if not config["enabled"]:
             raise RuntimeError("embedding provider is disabled or incomplete")
         model = str(config["model"])
+        table = self._embedding_table()
         candidates: list[tuple[str, str, str]] = []
         with self._connect() as connection:
             if entity_type in {"all", "proposal"}:
@@ -1110,12 +1151,26 @@ class HermesRepository:
                 rows = connection.execute("SELECT id, summary, content FROM knowledge_nodes ORDER BY created_at").fetchall()
                 candidates.extend(("knowledge", str(row["id"]), self._knowledge_embedding_text(row["summary"], row["content"])) for row in rows)
             existing = {
-                (str(row["entity_type"]), str(row["entity_id"])): (str(row["text_hash"]), str(row["model"]), str(row["status"]))
-                for row in connection.execute("SELECT entity_type, entity_id, text_hash, model, status FROM entity_embeddings").fetchall()
+                (str(row["entity_type"]), str(row["entity_id"])): (
+                    str(row["text_hash"]),
+                    str(row["model"]),
+                    int(row["dimension"]),
+                    str(row["status"]),
+                )
+                for row in connection.execute(
+                    f"SELECT entity_type, entity_id, text_hash, model, dimension, status FROM {table}"
+                ).fetchall()
             }
+        expected_dimension = int(config.get("dimensions", 0) or 0)
         pending = [
             item for item in candidates
-            if existing.get((item[0], item[1])) != (self._embedding_hash(item[2]), model, "ready")
+            if not (
+                (current := existing.get((item[0], item[1])))
+                and current[0] == self._embedding_hash(item[2])
+                and current[1] == model
+                and (not expected_dimension or current[2] == expected_dimension)
+                and current[3] == "ready"
+            )
         ]
         embedded = failed = 0
         errors: list[str] = []
@@ -1140,16 +1195,17 @@ class HermesRepository:
         """Return provider and per-entity coverage without exposing credentials."""
         from hermes.embedding import provider_config
 
+        table = self._embedding_table()
         with self._connect() as connection:
             source = {
                 "proposal": int(connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]),
                 "knowledge": int(connection.execute("SELECT COUNT(*) FROM knowledge_nodes").fetchone()[0]),
             }
             rows = connection.execute(
-                "SELECT entity_type, status, COUNT(*) AS total, MAX(updated_at) AS updated_at FROM entity_embeddings GROUP BY entity_type, status"
+                f"SELECT entity_type, status, COUNT(*) AS total, MAX(updated_at) AS updated_at FROM {table} GROUP BY entity_type, status"
             ).fetchall()
             latest_error = connection.execute(
-                "SELECT error FROM entity_embeddings WHERE status = 'failed' AND error != '' ORDER BY updated_at DESC LIMIT 1"
+                f"SELECT error FROM {table} WHERE status = 'failed' AND error != '' ORDER BY updated_at DESC LIMIT 1"
             ).fetchone()
         by_type: dict[str, dict[str, object]] = {}
         for kind in ("proposal", "knowledge"):
@@ -1204,7 +1260,7 @@ class HermesRepository:
         domain: str | None = None,
         environment: dict | None = None,
     ) -> dict[str, float]:
-        from hermes.embedding import blob_to_vector, cosine_similarity, embed_text
+        from hermes.embedding import blob_to_vector, cosine_similarity, embed_text, provider_config
 
         try:
             query_vector = embed_text(query)
@@ -1212,8 +1268,19 @@ class HermesRepository:
             return {}
         if query_vector is None:
             return {}
-        filters = ["ee.entity_type = 'knowledge'", "ee.status = 'ready'", "kn.stage IN ('canonized', 'verified', 'refined')"]
-        params: list[object] = []
+        table = self._embedding_table()
+        config = provider_config()
+        filters = [
+            "ee.entity_type = 'knowledge'",
+            "ee.status = 'ready'",
+            "ee.model = ?",
+            "kn.stage IN ('canonized', 'verified', 'refined')",
+        ]
+        params: list[object] = [str(config["model"])]
+        dimensions = int(config.get("dimensions", 0) or 0)
+        if dimensions:
+            filters.append("ee.dimension = ?")
+            params.append(dimensions)
         from hermes.environment_scope import eligibility_sql
         with self._connect() as scope_connection:
             scope_sql, scope_params = eligibility_sql(environment=environment,connection=scope_connection)
@@ -1228,7 +1295,7 @@ class HermesRepository:
         with self._connect() as connection:
             rows = connection.execute(
                 f"""SELECT ee.entity_id, ee.vector, ee.dimension
-                    FROM entity_embeddings ee JOIN knowledge_nodes kn ON kn.id = ee.entity_id
+                    FROM {table} ee JOIN knowledge_nodes kn ON kn.id = ee.entity_id
                     WHERE {' AND '.join(filters)}""",
                 tuple(params),
             ).fetchall()
@@ -1447,17 +1514,22 @@ class HermesRepository:
             rows = list(by_id.values())
 
         scored = []
+        semantic_min_score = float(os.environ.get("BRAIN_SEMANTIC_MIN_SCORE", "0.55"))
+        if not -1.0 <= semantic_min_score <= 1.0:
+            raise ValueError("BRAIN_SEMANTIC_MIN_SCORE must be between -1 and 1")
         for row in rows:
             d = dict(row)
             hay = " ".join(str(d.get(k, "")) for k in ("summary", "content", "category", "domain", "trigger_terms"))
             matched_terms = term_coverage(terms, hay)
-            if matched_terms < required_coverage(terms):
+            semantic_score = semantic_scores.get(str(d.get("id")), 0.0)
+            # Strong semantic candidates must survive even without lexical
+            # overlap (for example, cross-language BGE-M3 retrieval).
+            if matched_terms < required_coverage(terms) and semantic_score < semantic_min_score:
                 continue
             # BM25 breaks ties within a term-coverage level; a rare shared
             # word must not outrank a node matching several query terms.
             fts_score = -float(d.get("search_score") or 0)
             lexical_score = matched_terms + fts_score / (1.0 + fts_score) if matched_terms else 0.0
-            semantic_score = semantic_scores.get(str(d.get("id")), 0.0)
             if semantic_score > 0:
                 d["semantic_score"] = round(semantic_score, 6)
                 d["retrieval_mode"] = "hybrid"

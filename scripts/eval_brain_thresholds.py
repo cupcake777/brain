@@ -28,6 +28,14 @@ if str(ROOT) not in sys.path:
 
 DEFAULT_DB = os.environ.get("HERMES_SYNC_DB", "data/hermes.sqlite3")
 DEFAULT_OUT = ROOT / "eval"
+EMBEDDING_TABLES = {"entity_embeddings", "entity_embeddings_v2"}
+
+
+def _embedding_table() -> str:
+    table = os.environ.get("BRAIN_EMBEDDING_TABLE", "entity_embeddings").strip()
+    if table not in EMBEDDING_TABLES:
+        raise ValueError("invalid BRAIN_EMBEDDING_TABLE")
+    return table
 
 
 def decode_vec(blob, dim):
@@ -89,7 +97,7 @@ def recompute_scores(rows, db):
     cur = conn.cursor()
     emb = {}
     for r in cur.execute(
-        "SELECT entity_id, dimension, vector FROM entity_embeddings "
+        f"SELECT entity_id, dimension, vector FROM {_embedding_table()} "
         "WHERE entity_type='knowledge' AND status='ready'"
     ):
         v = decode_vec(r["vector"], r["dimension"])
@@ -150,15 +158,16 @@ def hygiene_report(db):
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
+    embedding_table = _embedding_table()
     stages = dict(cur.execute("SELECT stage, COUNT(*) c FROM knowledge_nodes GROUP BY stage"))
     active = cur.execute(
         "SELECT COUNT(*) FROM knowledge_nodes WHERE stage!='deprecated'"
     ).fetchone()[0]
     emb_ready = cur.execute(
-        "SELECT COUNT(*) FROM entity_embeddings WHERE entity_type='knowledge' AND status='ready'"
+        f"SELECT COUNT(*) FROM {embedding_table} WHERE entity_type='knowledge' AND status='ready'"
     ).fetchone()[0]
     emb_failed = cur.execute(
-        "SELECT COUNT(*) FROM entity_embeddings WHERE entity_type='knowledge' AND status!='ready'"
+        f"SELECT COUNT(*) FROM {embedding_table} WHERE entity_type='knowledge' AND status!='ready'"
     ).fetchone()[0]
     junk = cur.execute(
         """

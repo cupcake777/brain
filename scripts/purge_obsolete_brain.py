@@ -94,7 +94,7 @@ def apply(repo, reviewed):
           'proposals':'proposal_id IN (SELECT id FROM purge_proposals)',
           'knowledge_nodes':'id IN (SELECT id FROM purge_knowledge)',
         }
-        for table in ('entity_embeddings','brain_environment_scopes','brain_environment_origins','brain_machine_classifications','editorial_reviews','editorial_topic_members'):
+        for table in ('entity_embeddings','entity_embeddings_v2','brain_environment_scopes','brain_environment_origins','brain_machine_classifications','editorial_reviews','editorial_topic_members'):
             clauses[table]="(entity_type='proposal' AND entity_id IN (SELECT id FROM purge_proposals)) OR (entity_type='knowledge' AND entity_id IN (SELECT id FROM purge_knowledge))"
         # Children and indices first; the main rows are always last.
         for table,where in sorted(clauses.items(),key=lambda item:item[0] in {'proposals','knowledge_nodes'}):

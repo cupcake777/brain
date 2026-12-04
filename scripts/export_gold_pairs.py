@@ -31,6 +31,14 @@ if str(ROOT) not in sys.path:
 
 DEFAULT_DB = os.environ.get("HERMES_SYNC_DB", "data/hermes.sqlite3")
 OUT_DIR = ROOT / "eval"
+EMBEDDING_TABLES = {"entity_embeddings", "entity_embeddings_v2"}
+
+
+def _embedding_table() -> str:
+    table = os.environ.get("BRAIN_EMBEDDING_TABLE", "entity_embeddings").strip()
+    if table not in EMBEDDING_TABLES:
+        raise ValueError("invalid BRAIN_EMBEDDING_TABLE")
+    return table
 
 
 def _load_hermes_env() -> None:
@@ -96,7 +104,7 @@ def main() -> int:
 
     emb = {}
     for r in cur.execute(
-        "SELECT entity_id, dimension, vector FROM entity_embeddings "
+        f"SELECT entity_id, dimension, vector FROM {_embedding_table()} "
         "WHERE entity_type='knowledge' AND status='ready'"
     ):
         v = decode_vec(r["vector"], r["dimension"])
