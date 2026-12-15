@@ -43,6 +43,20 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "gallery_skill_bridge.py"
 REAL_GALLERY = Path("/root/ops/plotting")
 
+
+def _real_catalog_present() -> bool:
+    """Collection-safe probe for the private production gallery.
+
+    ``Path.is_file()`` can *raise* (Python 3.13 pathlib propagates
+    ``PermissionError``) when the private tree is absent or unreadable —
+    exactly the case on a CI runner. The probe must skip the real-gallery
+    tests there, never crash test collection.
+    """
+    try:
+        return (REAL_GALLERY / "catalog.yaml").is_file()
+    except OSError:
+        return False
+
 BUNDLE_LIMITS = {
     "max_files": 1000,
     "max_file_bytes": 4 * 1024 * 1024,
@@ -239,9 +253,7 @@ def test_import_conflict_is_reported_not_overwritten(tmp_path, monkeypatch):
         assert registry.list()["skills"][0]["current_revision"] == 1
 
 
-@pytest.mark.skipif(
-    not (REAL_GALLERY / "catalog.yaml").is_file(), reason="real catalog not present"
-)
+@pytest.mark.skipif(not _real_catalog_present(), reason="real catalog not present")
 def test_import_real_catalog_dryrun_measures_and_validates(tmp_path):
     """Read-only dry run against the real production catalog (scratch registry)."""
     module = load_module()
