@@ -617,3 +617,48 @@ def test_main_prints_json_error_and_returns_one(client, monkeypatch, capsys, tmp
     assert err["status"] == "error"
     assert "invalid skill name" in err["message"]
     assert server.requests == []
+
+
+# ---------------------------------------------------------------------------
+# CLI size guards: collect_files caps (a mistyped path must never upload
+# huge trees; tightened per test so no multi-megabyte fixtures are needed)
+# ---------------------------------------------------------------------------
+
+
+def test_collect_files_caps_file_size(tmp_path):
+    module = load()
+    module.MAX_FILE_BYTES = 100
+    (tmp_path / "SKILL.md").write_bytes(b"x" * 200)
+    with pytest.raises(RuntimeError, match="file exceeds 100 byte limit"):
+        module.collect_files(tmp_path)
+
+
+def test_collect_files_caps_total_size(tmp_path):
+    module = load()
+    module.MAX_TOTAL_BYTES = 100
+    (tmp_path / "a.md").write_bytes(b"x" * 60)
+    (tmp_path / "b.md").write_bytes(b"x" * 60)
+    with pytest.raises(RuntimeError, match="byte total limit"):
+        module.collect_files(tmp_path)
+
+
+def test_collect_files_caps_file_count(tmp_path):
+    module = load()
+    module.MAX_FILES = 2
+    for name in ("a.md", "b.md", "c.md"):
+        (tmp_path / name).write_bytes(b"x")
+    with pytest.raises(RuntimeError, match="file limit"):
+        module.collect_files(tmp_path)
+
+
+def test_collect_files_within_caps_passes(tmp_path):
+    module = load()
+    (tmp_path / "SKILL.md").write_bytes(b"x" * 10)
+    (tmp_path / "note.md").write_bytes(b"y" * 10)
+    files, skipped = module.collect_files(tmp_path)
+    assert sorted(files) == ["SKILL.md", "note.md"]
+    assert all(isinstance(data, bytes) for data in files.values())
+    assert skipped == []
+    # the real shipped caps stay generous but absolute (64 MiB / 2000 files)
+    assert module.MAX_TOTAL_BYTES == 64 * 1024 * 1024
+    assert module.MAX_FILES == 2000

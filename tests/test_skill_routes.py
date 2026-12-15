@@ -23,8 +23,13 @@ from fastapi.testclient import TestClient
 
 from hermes.auth import CSRFMiddleware, TokenAuthMiddleware
 from hermes.scoped_auth import ScopedPrincipalRegistry
-from hermes.skill_registry import SkillRegistry
-from hermes.skill_routes import register_skill_routes
+from hermes.skill_registry import (
+    DEFAULT_LIMITS,
+    LIMIT_CEILINGS,
+    SKILL_REGISTRY_LIMITS_ENV,
+    SkillRegistry,
+)
+from hermes.skill_routes import _max_body_bytes, register_skill_routes
 
 AUTH_TOKEN = "route-test-token"
 NODE = shutil.which("node")
@@ -945,3 +950,145 @@ def test_parent_app_registration_integration(tmp_path):
     page = client.get("/skills", headers={**headers, **ROUTES_HTML_HEADERS})
     assert page.status_code == 200
     assert "技能库" in page.text
+
+
+# ---------------------------------------------------------------------------
+# Configurable route limits: editing a large existing gallery revision
+# ---------------------------------------------------------------------------
+
+
+def _gallery_bundle() -> dict[str, str]:
+    """A ``viz-templates``-shaped bundle for the registry.
+
+    14 files, ~13.9 MB total, one file above the 1 MB default per-file
+    limit — the same shape as the production gallery bundle (118 files /
+    ~15.9 MB / largest demo ~1.9 MB) while staying test-fast.
+    """
+    files = _files_for("viz-templates")
+    files["demo_fig/poster.bin"] = base64.b64encode(b"\x89" + b"P" * 1_900_000).decode()
+    for i in range(12):
+        files[f"templates/tpl{i}.r"] = base64.b64encode(
+            b"# template\n" + b"x" * 1_000_000
+        ).decode()
+    return files
+
+
+def _seed_gallery_revision(tmp_path: Path) -> None:
+    """Publish the oversized revision the way the production gallery bridge
+    does: directly through a bundle-scoped registry (no HTTP), so revision 1
+    already exists before any route is registered."""
+    seed = SkillRegistry(tmp_path / "registry", limits=dict(LIMIT_CEILINGS))
+    try:
+        seed.publish(
+            files=_gallery_bundle(),
+            kind="owned",
+            agent="gallery-skill-bridge/1.0",
+            base_revision=0,
+            source="private:viz-skills",
+            name="viz-templates",
+            note="gallery bundle import: 14 files",
+        )
+    finally:
+        seed.close()
+
+
+def test_edit_oversized_gallery_revision_via_http_with_explicit_env_limits(
+    tmp_path, monkeypatch
+):
+    """Editing a >10 MB existing gallery revision over HTTP succeeds only
+    when the operator set the explicit registry limits config parameter
+    (BRAIN_SKILL_REGISTRY_LIMITS, clamped to the gallery-bridge ceilings)."""
+    _seed_gallery_revision(tmp_path)
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, json.dumps(dict(LIMIT_CEILINGS)))
+
+    app = FastAPI()
+    register_skill_routes(app, tmp_path / "registry")  # routes own construction
+    store = app.state.skill_registry
+    try:
+        for key, ceiling in LIMIT_CEILINGS.items():
+            assert store.limits[key] == ceiling
+        client = TestClient(app)
+
+        files = _gallery_bundle()
+        files["references/protocol.md"] = _b64("# Protocol\n\nEdited via HTTP.\n")
+        response = client.post(
+            "/api/skills/viz-templates/revisions",
+            json={
+                "kind": "owned",
+                "source": "private:viz-skills",
+                "agent": "web-ui",
+                "base_revision": 1,
+                "files": files,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["revision"] == 2
+        assert response.json()["file_count"] == len(files)
+
+        detail = client.get("/api/skills/viz-templates").json()
+        assert detail["current_revision"] == 2
+        latest = next(r for r in detail["revisions"] if r["revision"] == 2)
+        assert latest["total_bytes"] > 10_000_000  # still an oversized revision
+    finally:
+        store.close()
+
+
+def test_edit_oversized_gallery_revision_rejected_under_default_limits(
+    tmp_path, monkeypatch
+):
+    """Without the explicit env parameter the conservative defaults apply:
+    the full-bundle edit body is refused with 413 (request caps stay
+    protected) and revision 1 remains untouched."""
+    _seed_gallery_revision(tmp_path)
+    monkeypatch.delenv(SKILL_REGISTRY_LIMITS_ENV, raising=False)
+
+    app = FastAPI()
+    register_skill_routes(app, tmp_path / "registry")
+    store = app.state.skill_registry
+    try:
+        assert store.limits["max_total_bytes"] == DEFAULT_LIMITS["max_total_bytes"]
+        client = TestClient(app)
+        response = client.post(
+            "/api/skills/viz-templates/revisions",
+            json={
+                "kind": "owned",
+                "source": "private:viz-skills",
+                "agent": "web-ui",
+                "base_revision": 1,
+                "files": _gallery_bundle(),
+            },
+        )
+        assert response.status_code == 413
+        assert "exceeds" in response.json()["detail"]
+        detail = client.get("/api/skills/viz-templates").json()
+        assert detail["current_revision"] == 1
+    finally:
+        store.close()
+
+
+def test_route_env_limits_clamped_to_ceilings(tmp_path, monkeypatch):
+    """An absurd env raise is clamped to the ceilings and the request-body
+    cap scales with the clamped total (never beyond it)."""
+    monkeypatch.setenv(
+        SKILL_REGISTRY_LIMITS_ENV,
+        json.dumps({"max_files": 9999, "max_file_bytes": 2**30, "max_total_bytes": 2**30}),
+    )
+    app = FastAPI()
+    register_skill_routes(app, tmp_path / "registry")
+    store = app.state.skill_registry
+    try:
+        for key, ceiling in LIMIT_CEILINGS.items():
+            assert store.limits[key] == ceiling
+        expected_cap = LIMIT_CEILINGS["max_total_bytes"] * 4 // 3 + 65_536
+        assert _max_body_bytes(store) == expected_cap
+    finally:
+        store.close()
+
+
+def test_route_env_limits_garbage_fails_loudly(tmp_path, monkeypatch):
+    """A malformed limits config must fail at registration, never silently
+    widen what the routes accept."""
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, "{not json")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        register_skill_routes(FastAPI(), tmp_path / "registry")
+

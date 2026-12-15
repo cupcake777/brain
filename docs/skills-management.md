@@ -55,6 +55,37 @@ auth on protected deployments). Writes (`import`, `usage`, installation
 reports) **require** a token client-side and fail before any network call
 otherwise.
 
+### Server registry limits (explicit, trusted, ceiling-clamped)
+
+The server registry enforces per-revision caps — defaults 200 files / 1 MB
+per file / 10 MB per revision — and write request bodies larger than
+~`max_total_bytes` (base64 inflation + slack) get `413` before JSON parsing.
+Existing gallery-bundle revisions (e.g. `viz-templates`: 118 files /
+~15.9 MB, largest demo ~1.9 MB) exceed those defaults, so editing such a
+revision through the Skills UI requires an explicit operator opt-in on the
+**server** process:
+
+```bash
+BRAIN_SKILL_REGISTRY_LIMITS='{"max_files":1000,"max_file_bytes":4194304,"max_total_bytes":67108864}'
+```
+
+Semantics (see `hermes/skill_registry.py:limits_from_env`):
+
+* only the three asset-scale keys are configurable; anything else in the
+  JSON (or malformed JSON, non-integer or non-positive values) fails loudly
+  at startup — a bad config never silently widens what is accepted;
+* every value is clamped to the absolute ceilings **1000 files /
+  4 MiB per file / 64 MiB per revision** — exactly the bundle scope the
+  production gallery bridge (`scripts/gallery_skill_bridge.py`) may
+  publish, so a route-side raise can never outpace the bridge;
+* request-body caps keep scaling with the *effective* limits (max
+  ≈ 85.4 MiB at the ceiling), so oversized writes are still rejected;
+* unset → the conservative defaults apply unchanged; tightening below the
+  defaults is equally allowed.
+
+The sync CLI keeps its own client-side guards (20 MiB per file / 64 MiB
+total / 2000 files) so a mistyped path can never upload huge trees.
+
 ## CLI usage
 
 ```bash

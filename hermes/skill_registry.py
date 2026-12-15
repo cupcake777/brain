@@ -50,12 +50,14 @@ import base64
 import binascii
 import difflib
 import hashlib
+import json
 import os
 import re
 import shutil
 import sqlite3
 import threading
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -69,6 +71,10 @@ __all__ = [
     "SkillNotFound",
     "SkillIntegrityError",
     "HTTP_STATUS",
+    "DEFAULT_LIMITS",
+    "LIMIT_CEILINGS",
+    "SKILL_REGISTRY_LIMITS_ENV",
+    "limits_from_env",
 ]
 
 # --- Limits (overridable via SkillRegistry(..., limits={...})) -------------
@@ -82,6 +88,67 @@ DEFAULT_LIMITS = {
     "max_segment_len": 128,
     "max_diff_lines": 200,        # unified diff lines per changed file
 }
+
+# Absolute ceilings for the three asset-scale limits. No configuration path —
+# environment or constructor — may lift a limit above these. The values
+# mirror the production gallery bridge bundle scope
+# (``scripts/gallery_skill_bridge.py`` ``BUNDLE_REGISTRY_LIMITS``) so a
+# route-side raise can never outpace what the bridge itself may publish.
+LIMIT_CEILINGS = {
+    "max_files": 1000,                 # files per revision
+    "max_file_bytes": 4 * 1024 * 1024,      # 4 MiB per file
+    "max_total_bytes": 64 * 1024 * 1024,    # 64 MiB per revision
+}
+
+# Only these limit keys are configurable through the environment.
+_ENV_LIMIT_KEYS = frozenset(LIMIT_CEILINGS)
+
+# Trusted, explicit, opt-in limit overrides for registries owned by the HTTP
+# layer (``hermes.skill_routes``): a JSON object of the three keys above, e.g.
+# ``BRAIN_SKILL_REGISTRY_LIMITS='{"max_files":1000,"max_file_bytes":4194304,
+# "max_total_bytes":67108864}'``. Values are clamped to ``LIMIT_CEILINGS``
+# (fail-safe: a typo can never widen limits beyond the gallery-bridge scope),
+# and the request-body caps in ``hermes.skill_routes`` scale with the
+# effective limits, so oversized requests stay rejected (413). Unset →
+# conservative ``DEFAULT_LIMITS``.
+SKILL_REGISTRY_LIMITS_ENV = "BRAIN_SKILL_REGISTRY_LIMITS"
+
+
+def limits_from_env(env: Mapping[str, str] | None = None) -> dict[str, int]:
+    """Parse explicit registry limit overrides from the environment.
+
+    Returns ``{}`` when :data:`SKILL_REGISTRY_LIMITS_ENV` is unset or blank
+    (the conservative ``DEFAULT_LIMITS`` then apply unchanged). Raises
+    ``ValueError`` on malformed JSON, unknown keys, or non-positive or
+    non-integer values — a misconfigured raise must fail loudly at startup,
+    never silently widen what the registry accepts. Values above
+    :data:`LIMIT_CEILINGS` are clamped down, not rejected.
+    """
+    source = os.environ if env is None else env
+    raw = source.get(SKILL_REGISTRY_LIMITS_ENV, "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{SKILL_REGISTRY_LIMITS_ENV} is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{SKILL_REGISTRY_LIMITS_ENV} must be a JSON object")
+    unknown = sorted(set(parsed) - _ENV_LIMIT_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{SKILL_REGISTRY_LIMITS_ENV} allows only {sorted(_ENV_LIMIT_KEYS)}, "
+            f"got unknown keys {unknown}"
+        )
+    overrides: dict[str, int] = {}
+    for key, value in parsed.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(
+                f"{SKILL_REGISTRY_LIMITS_ENV} key {key!r} must be a positive integer"
+            )
+        overrides[key] = min(value, LIMIT_CEILINGS[key])
+    return overrides
+
 
 # --- Validation tables ------------------------------------------------------
 
@@ -461,6 +528,13 @@ class SkillRegistry:
         self.limits = dict(DEFAULT_LIMITS)
         if limits:
             self.limits.update(limits)
+        # Fail-safe ceiling: no construction path (env override, injected
+        # limits, gallery bridge) may lift the three asset-scale limits above
+        # LIMIT_CEILINGS; tightening below the defaults stays allowed.
+        for key, ceiling in LIMIT_CEILINGS.items():
+            value = self.limits.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > ceiling:
+                self.limits[key] = ceiling
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.files_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         for existing in (self.root, self.files_root):

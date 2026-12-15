@@ -51,7 +51,12 @@ ground-truth shapes — if either side changes, fix both together):
 
 Request bodies for writes are capped at ~registry ``max_total_bytes``
 (base64 inflation + slack): larger bodies get 413 before JSON parsing.
-Registry errors map to 400/404/409 per ``skill_registry.HTTP_STATUS``; a
+The effective registry limits stay at the conservative
+``skill_registry.DEFAULT_LIMITS`` unless the operator opts in via
+``BRAIN_SKILL_REGISTRY_LIMITS`` (see ``skill_registry.limits_from_env``;
+values are clamped to ``LIMIT_CEILINGS`` = 1000 files / 4 MiB per file /
+64 MiB per revision, mirroring the gallery bridge bundle scope). Registry
+errors map to 400/404/409 per ``skill_registry.HTTP_STATUS``; a
 failed publish leaves the previously published revision fully intact.
 
 Scoped tokens: the existing ``TokenAuthMiddleware`` already fails closed for
@@ -95,6 +100,7 @@ from hermes.skill_registry import (
     SkillNotFound,
     SkillRegistry,
     SkillRegistryError,
+    limits_from_env,
 )
 from hermes.workspace import e, icon, shell
 
@@ -896,8 +902,24 @@ def register_skill_routes(
     :class:`~hermes.skill_registry.SkillRegistry` rooted at ``sync_root``; an
     existing instance can be injected via ``registry`` (useful for tests),
     otherwise one is created and left on ``app.state`` for later reuse.
+
+    When this function owns registry construction the limits stay at the
+    conservative :data:`~hermes.skill_registry.DEFAULT_LIMITS` unless the
+    operator opts in explicitly via the
+    ``BRAIN_SKILL_REGISTRY_LIMITS`` environment variable (parsed and
+    ceiling-clamped by :func:`~hermes.skill_registry.limits_from_env`; e.g.
+    the gallery-bundle scope ``{"max_files": 1000, "max_file_bytes":
+    4194304, "max_total_bytes": 67108864}``). That is what lets an operator
+    edit an existing large gallery revision (such as a ~16 MB / 118-file
+    ``viz-templates`` bundle) through the HTTP UI while the request-body cap
+    keeps scaling with the effective limits. An injected ``registry`` always
+    keeps full ownership of its own limits.
     """
-    store = registry if registry is not None else SkillRegistry(Path(sync_root))
+    store = (
+        registry
+        if registry is not None
+        else SkillRegistry(Path(sync_root), limits=limits_from_env())
+    )
     app.state.skill_registry = store
     app.state.skill_scoped_registry = scoped_registry
     body_cap = _max_body_bytes(store)

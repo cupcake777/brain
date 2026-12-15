@@ -7,6 +7,7 @@ acting as sync_root.
 from __future__ import annotations
 
 import base64
+import json
 import stat
 from pathlib import Path
 
@@ -15,11 +16,14 @@ import pytest
 from hermes.skill_registry import (
     DEFAULT_LIMITS,
     HTTP_STATUS,
+    LIMIT_CEILINGS,
+    SKILL_REGISTRY_LIMITS_ENV,
     SkillIntegrityError,
     SkillNotFound,
     SkillRegistry,
     SkillRevisionConflict,
     SkillValidationError,
+    limits_from_env,
 )
 
 REPO = Path(__file__).resolve().parents[1]
@@ -365,6 +369,82 @@ def test_file_count_limit(registry):
         files[f"references/f{i}.md"] = b64("x")
     with pytest.raises(SkillValidationError, match="files"):
         registry.publish(files=files, kind="owned", agent="a", base_revision=0)
+
+
+# --- configurable limits: explicit env raise + absolute ceilings ----------------
+
+
+def test_limits_from_env_unset_returns_empty(monkeypatch):
+    monkeypatch.delenv(SKILL_REGISTRY_LIMITS_ENV, raising=False)
+    assert limits_from_env() == {}
+    assert limits_from_env({SKILL_REGISTRY_LIMITS_ENV: "   "}) == {}
+
+
+def test_limits_from_env_explicit_raise_applies(monkeypatch):
+    wanted = dict(LIMIT_CEILINGS)  # the production gallery-bundle scope
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, json.dumps(wanted))
+    assert limits_from_env() == wanted
+
+
+def test_limits_from_env_partial_raise_only_touches_listed_keys(monkeypatch):
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, json.dumps({"max_total_bytes": 5_000}))
+    assert limits_from_env() == {"max_total_bytes": 5_000}
+
+
+def test_limits_from_env_clamps_to_ceilings(monkeypatch):
+    greedy = {"max_files": 5000, "max_file_bytes": 2**30, "max_total_bytes": 2**30}
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, json.dumps(greedy))
+    assert limits_from_env() == dict(LIMIT_CEILINGS)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "[]",
+        '"1000"',
+        '{"max_path_len": 500}',        # only the three size/count keys are env-raisable
+        '{"max_files": "many"}',
+        '{"max_files": 0}',
+        '{"max_files": -5}',
+        '{"max_files": true}',
+        '{"max_total_bytes": 1048576.5}',
+    ],
+)
+def test_limits_from_env_rejects_garbage(monkeypatch, raw):
+    monkeypatch.setenv(SKILL_REGISTRY_LIMITS_ENV, raw)
+    with pytest.raises(ValueError):
+        limits_from_env()
+
+
+def test_registry_constructor_clamps_above_ceilings(tmp_path):
+    reg = SkillRegistry(
+        tmp_path / "a",
+        limits={"max_files": 5000, "max_file_bytes": 2**30, "max_total_bytes": 2**30},
+    )
+    try:
+        for key, ceiling in LIMIT_CEILINGS.items():
+            assert reg.limits[key] == ceiling
+    finally:
+        reg.close()
+
+
+def test_registry_constructor_keeps_bridge_scope_and_tightening(tmp_path):
+    # The gallery bridge passes exactly the ceilings; nothing changes, and
+    # non-env-raisable keys and tightening stays untouched.
+    reg = SkillRegistry(tmp_path / "b", limits=dict(LIMIT_CEILINGS))
+    try:
+        for key, ceiling in LIMIT_CEILINGS.items():
+            assert reg.limits[key] == ceiling
+        assert reg.limits["max_diff_lines"] == DEFAULT_LIMITS["max_diff_lines"]
+    finally:
+        reg.close()
+    tight = SkillRegistry(tmp_path / "c", limits={"max_total_bytes": 500})
+    try:
+        assert tight.limits["max_total_bytes"] == 500
+        assert tight.limits["max_files"] == DEFAULT_LIMITS["max_files"]
+    finally:
+        tight.close()
 
 
 def test_invalid_base64_rejected(registry):
