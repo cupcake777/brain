@@ -59,15 +59,22 @@ values are clamped to ``LIMIT_CEILINGS`` = 1000 files / 4 MiB per file /
 errors map to 400/404/409 per ``skill_registry.HTTP_STATUS``; a
 failed publish leaves the previously published revision fully intact.
 
-Scoped tokens: the existing ``TokenAuthMiddleware`` already fails closed for
-scoped bearer tokens on these routes (``ScopedPrincipalRegistry.authorize_http``
-grants nothing under ``/api/skills`` or ``/skills/{name}`` — its only
-``/skills/...`` carve-out is the brain-loop package served by
-``hermes.brain_protocol``). As defense in depth, every handler additionally
-rejects a request whose bearer token resolves to a scoped record without an
-explicit ``skills:read`` (GET) / ``skills:write`` (mutating) permission — no
-such permission exists in the registry format today, so scoped tokens are
-rejected unless a real per-skill authority is designed later.
+Scoped tokens: scoped bearer tokens get bounded, per-skill authority. A
+scoped record may carry an optional ``skills`` allowlist (exact skill ids);
+without a non-empty allowlist no skill asset is reachable even when
+``skills:read``/``skills:write``/``skills:usage``/``skills:install``
+permissions are set (default deny). ``ScopedPrincipalRegistry.authorize_http``
+lets ``TokenAuthMiddleware`` pass only: ``GET /api/skills`` with read
+authority, and individual ``/api/skills/{name}`` paths whose exact id is
+allowlisted and whose operation matches the permission (read → ``skills:read``
+or ``skills:write``, publish → ``skills:write``, usage → ``skills:usage``,
+install reports → ``skills:install``). DELETE is never granted to a scoped
+token, and the browser pages under ``/skills`` are never granted either. As
+defense in depth every handler re-checks the same rule (see
+``_enforce_scoped_authority``), the list handler filters rows down to the
+allowlist so unlisted skills never leak metadata, and usage/install/publish
+requests must report the authenticated actor's own name — impersonating
+another agent is rejected.
 
 Browser UI: ``/skills`` is a compact, proposal-like inventory (owned/external
 filter pills, usage frequency, last use, installations, revision/update
@@ -112,9 +119,6 @@ __all__ = ["register_skill_routes"]
 # ---------------------------------------------------------------------------
 
 _ROUTE_NAME_RE = re.compile(r"^[A-Za-z0][A-Za-z0-9._-]{0,127}$")
-_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_SCOPED_SKILL_READ = ("skills:read", "skills:write")
-_SCOPED_SKILL_WRITE = ("skills:write",)
 _BODY_SLACK_BYTES = 65_536
 _LIST_KINDS = ("", "all", "owned", "external")
 _USAGE_KINDS = ("read", "execute")
@@ -200,32 +204,91 @@ async def _read_json_object(request: Request, *, cap: int) -> dict:
     return payload
 
 
-def _enforce_scoped_authority(request: Request) -> None:
-    """Reject scoped bearer tokens that lack explicit skill authority.
+def _scoped_record(request: Request) -> dict | None:
+    """Resolve the request's bearer token to a scoped principal record.
 
-    The global ``TokenAuthMiddleware`` is the primary gate and already fails
-    closed for scoped tokens on these routes. This guard is defense in depth
-    for stacks where the outer middleware is absent (unit tests) or later
-    extended: a request whose bearer token resolves to a scoped record must
-    carry an explicit ``skills:read``/``skills:write`` permission, otherwise
-    it is rejected. Global tokens (not present in the scoped registry) are
-    left to the outer middleware.
+    Global tokens (not present in the scoped registry), cookie/session
+    principals, and stacks without a scoped registry return ``None`` — the
+    outer ``TokenAuthMiddleware`` remains their authority.
     """
     scoped_registry = getattr(request.app.state, "skill_scoped_registry", None)
     if scoped_registry is None:
-        return
+        return None
     header = request.headers.get("authorization", "")
     if not header.startswith("Bearer "):
-        return  # cookie/session principal: the global middleware is the authority
-    record = scoped_registry.record_for_request(request)
+        return None
+    return scoped_registry.record_for_request(request)
+
+
+# Operation → permissions that grant it. "ui" and "delete" have no granting
+# permission: scoped tokens never get the browser pages or asset deletion.
+_SCOPED_SKILL_OPERATIONS = {
+    "read": frozenset({"skills:read", "skills:write"}),
+    "write": frozenset({"skills:write"}),
+    "usage": frozenset({"skills:usage"}),
+    "install": frozenset({"skills:install"}),
+    "ui": frozenset(),
+    "delete": frozenset(),
+}
+
+
+def _enforce_scoped_authority(
+    request: Request, *, operation: str, skill_id: str | None = None
+) -> None:
+    """Reject scoped bearer tokens outside their bounded skill authority.
+
+    The global ``TokenAuthMiddleware`` (via
+    ``ScopedPrincipalRegistry.authorize_http``) is the primary gate; this
+    guard is defense in depth for stacks where the outer middleware is
+    absent (unit tests) or later extended, and mirrors its rules exactly:
+
+    * browser pages (``operation="ui"``) and deletion
+      (``operation="delete"``) are always rejected for scoped tokens;
+    * the operation's permission must be present on the record;
+    * a request naming an individual skill must name one listed in the
+      record's ``skills`` allowlist (exact id; an absent or empty allowlist
+      denies every skill even when permissions are set).
+
+    ``operation="read"`` with no ``skill_id`` (the list endpoint) passes the
+    permission check; the handler filters rows down to the allowlist.
+    """
+    record = _scoped_record(request)
     if record is None:
         return  # global token or unknown token: outer middleware decides
+    if operation in ("ui", "delete"):
+        raise HTTPException(
+            status_code=403,
+            detail="scoped tokens cannot use the skill UI or delete skill assets",
+        )
     permissions = set(record.get("permissions") or [])
-    required = _SCOPED_SKILL_WRITE if request.method.upper() in _MUTATING_METHODS else _SCOPED_SKILL_READ
+    required = _SCOPED_SKILL_OPERATIONS.get(operation, frozenset())
     if not permissions.intersection(required):
         raise HTTPException(
             status_code=403,
             detail="scoped token has no explicit authority for the skill registry",
+        )
+    if skill_id is not None and skill_id not in (record.get("skills") or frozenset()):
+        raise HTTPException(
+            status_code=403,
+            detail="skill is not in the scoped token's allowlist",
+        )
+
+
+def _enforce_scoped_actor(request: Request, payload: dict) -> None:
+    """Bind usage/install/publish requests to the authenticated actor.
+
+    A scoped token reporting telemetry or publishing a revision must name
+    itself as the ``agent``; any other agent name is impersonation and is
+    rejected, so every recorded event keeps the authenticated identity.
+    """
+    record = _scoped_record(request)
+    if record is None:
+        return
+    agent = payload.get("agent")
+    if not isinstance(agent, str) or agent.strip() != record.get("actor"):
+        raise HTTPException(
+            status_code=403,
+            detail="scoped token must act as its own authenticated actor",
         )
 
 
@@ -931,7 +994,7 @@ def register_skill_routes(
         request: Request,
         kind: str = Query(default="", max_length=16),
     ) -> HTMLResponse:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="ui")
         if kind not in _LIST_KINDS:
             raise HTTPException(status_code=400, detail="kind must be owned or external")
         result = store.list(kind=None if kind in ("", "all") else kind)
@@ -959,7 +1022,7 @@ def register_skill_routes(
         name: str,
         revision: str = Query(default="", max_length=32),
     ) -> HTMLResponse:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="ui")
         _check_route_name(name)
         pinned = _revision_param(revision, field="revision")
         try:
@@ -978,7 +1041,7 @@ def register_skill_routes(
         kind: str = Query(default="", max_length=16),
         include_deleted: bool = Query(default=False),
     ) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="read")
         if kind not in _LIST_KINDS:
             raise HTTPException(status_code=400, detail="kind must be owned or external")
         try:
@@ -988,6 +1051,15 @@ def register_skill_routes(
             )
         except SkillRegistryError as exc:
             raise _registry_error(exc) from exc
+        scoped = _scoped_record(request)
+        if scoped is not None:
+            # Scoped principals see only their allowlisted skills; unlisted
+            # rows (and their metadata) never leave the server.
+            allowed = scoped.get("skills") or frozenset()
+            result["skills"] = [
+                summary for summary in result["skills"] if summary["skill_id"] in allowed
+            ]
+            result["count"] = len(result["skills"])
         for summary in result["skills"]:
             summary["name"] = summary["skill_id"]
             summary["latest_revision"] = summary["current_revision"]
@@ -999,7 +1071,7 @@ def register_skill_routes(
         name: str,
         revision: str = Query(default="", max_length=32),
     ) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="read", skill_id=name)
         _check_route_name(name)
         pinned = _revision_param(revision, field="revision")
         try:
@@ -1012,7 +1084,7 @@ def register_skill_routes(
 
     @app.get("/api/skills/{name}/revisions")
     def api_skill_revisions(request: Request, name: str) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="read", skill_id=name)
         _check_route_name(name)
         try:
             detail = store.detail(name)
@@ -1034,7 +1106,7 @@ def register_skill_routes(
         file_path: str,
         revision: str = Query(default="", max_length=32),
     ) -> Response:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="read", skill_id=name)
         _check_route_name(name)
         _check_file_path(file_path)
         pinned = _revision_param(revision, field="revision")
@@ -1070,7 +1142,7 @@ def register_skill_routes(
         from_revision: str = Query(default="", max_length=32),
         to_revision: str = Query(default="", max_length=32),
     ) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="read", skill_id=name)
         _check_route_name(name)
         from_rev = _revision_param(from_revision, field="from_revision")
         to_rev = _revision_param(to_revision, field="to_revision")
@@ -1089,9 +1161,10 @@ def register_skill_routes(
 
     @app.post("/api/skills/{name}/revisions")
     async def api_publish_revision(request: Request, name: str) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="write", skill_id=name)
         _check_route_name(name)
         payload = await _read_json_object(request, cap=body_cap)
+        _enforce_scoped_actor(request, payload)
         files = payload.get("files")
         if not isinstance(files, dict) or not files:
             raise HTTPException(
@@ -1115,9 +1188,10 @@ def register_skill_routes(
 
     @app.post("/api/skills/{name}/usage")
     async def api_record_usage(request: Request, name: str) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="usage", skill_id=name)
         _check_route_name(name)
         payload = await _read_json_object(request, cap=body_cap)
+        _enforce_scoped_actor(request, payload)
         action = payload.get("action") or payload.get("kind")
         if action not in _USAGE_KINDS:
             raise HTTPException(
@@ -1138,9 +1212,10 @@ def register_skill_routes(
 
     @app.post("/api/skills/{name}/installations")
     async def api_record_installation(request: Request, name: str) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="install", skill_id=name)
         _check_route_name(name)
         payload = await _read_json_object(request, cap=body_cap)
+        _enforce_scoped_actor(request, payload)
         revision = _revision_param(payload.get("revision"), field="revision")
         action = payload.get("action")
         status = payload.get("status")
@@ -1181,7 +1256,7 @@ def register_skill_routes(
 
     @app.delete("/api/skills/{name}")
     async def api_delete_skill(request: Request, name: str) -> dict:
-        _enforce_scoped_authority(request)
+        _enforce_scoped_authority(request, operation="delete")
         _check_route_name(name)
         payload = await _read_json_object(request, cap=body_cap)
         agent = payload.get("agent")
