@@ -3188,6 +3188,8 @@ def create_app(
     # ------------------------------------------------------------------
     # Portable Brain loop protocol + installable skill package
     # ------------------------------------------------------------------
+    from hermes.skill_routes import register_skill_routes
+    register_skill_routes(app, sync_root, scoped_registry=scoped_registry)
     register_brain_protocol_routes(app, repo=repo, sync_root=sync_root, scoped_registry=scoped_registry)
     proposal_followup.register_routes(app, repo, scoped_registry, owner_auth_enabled=auth_enabled)
     register_source_protocol_routes(app, config=config, session_cookie_value=_make_cookie_value(), scoped_registry=scoped_registry)
