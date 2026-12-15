@@ -72,24 +72,18 @@ def _publish(client: TestClient, name: str, files: dict, **extra):
     return client.post(f"/api/skills/{name}/revisions", json=payload)
 
 
-def _scoped_registry_file(path: Path, token: str, permissions: list) -> Path:
+def _scoped_registry_file(path: Path, token: str, permissions: list, skills: list | None = None) -> Path:
     digest = hashlib.sha256(token.encode()).hexdigest()
-    path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "tokens": [
-                    {
-                        "token_sha256": digest,
-                        "actor": "scoped-agent",
-                        "workspace": "ws-1",
-                        "projects": ["*"],
-                        "permissions": permissions,
-                    }
-                ],
-            }
-        )
-    )
+    record = {
+        "token_sha256": digest,
+        "actor": "scoped-agent",
+        "workspace": "ws-1",
+        "projects": ["*"],
+        "permissions": permissions,
+    }
+    if skills is not None:
+        record["skills"] = skills
+    path.write_text(json.dumps({"version": 1, "tokens": [record]}))
     return path
 
 
@@ -611,8 +605,9 @@ def test_scoped_token_read_and_write_authority(tmp_path):
     assert denied.status_code == 403
     store.close()
 
+    # skills:write grants the publish path, but only for allowlisted skills.
     scoped_file = _scoped_registry_file(
-        tmp_path / "scoped-2.json", "scoped-tok-3", ["skills:write"]
+        tmp_path / "scoped-2.json", "scoped-tok-3", ["skills:write"], skills=["demo-skill"]
     )
     app, store = _build_app(tmp_path, scoped_file=scoped_file)
     client = TestClient(app)
