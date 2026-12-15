@@ -4,9 +4,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from pathlib import Path
 from threading import RLock
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import Request
 
@@ -15,6 +17,11 @@ from hermes.event_store import Principal
 
 class ScopedAuthError(RuntimeError):
     pass
+
+
+# Skill registry ids this registry may allowlist (same shape as the route
+# name validation in hermes.skill_routes; no wildcards — matching is exact).
+_SKILL_ID_RE = re.compile(r"^[A-Za-z0][A-Za-z0-9._-]{0,127}$")
 
 
 class ScopedPrincipalRegistry:
@@ -64,6 +71,11 @@ class ScopedPrincipalRegistry:
                 workspace = raw.get("workspace")
                 projects = raw.get("projects")
                 permissions = raw.get("permissions")
+                # Optional per-record skill allowlist. Existing records
+                # without the field stay valid (preserved validation); an
+                # absent or empty allowlist simply grants no skill asset —
+                # permissions alone never unlock the skill registry.
+                skills = raw.get("skills", [])
                 if (
                     not isinstance(digest, str)
                     or len(digest) != 64
@@ -76,6 +88,11 @@ class ScopedPrincipalRegistry:
                     or not all(isinstance(x, str) and x for x in projects)
                     or not isinstance(permissions, list)
                     or not all(isinstance(x, str) and x for x in permissions)
+                    or not isinstance(skills, list)
+                    or not all(
+                        isinstance(x, str) and _SKILL_ID_RE.match(x) for x in skills
+                    )
+                    or len(set(skills)) != len(skills)
                 ):
                     raise ScopedAuthError("invalid scoped principal fields")
                 if digest in seen:
@@ -89,6 +106,7 @@ class ScopedPrincipalRegistry:
                         "workspace": workspace,
                         "projects": tuple(projects),
                         "permissions": frozenset(permissions),
+                        "skills": frozenset(skills),
                         "default_project": str(raw.get("default_project") or projects[0]),
                     }
                 )
@@ -129,6 +147,45 @@ class ScopedPrincipalRegistry:
             return None
         return Principal(actor=row["actor"], workspace=row["workspace"], project=project)
 
+    @staticmethod
+    def _skill_http_authority(row: dict[str, Any], path: str, method: str) -> bool:
+        """Bounded authority for the private skill registry API.
+
+        Scoped principals only ever reach the JSON API — browser pages under
+        ``/skills`` are never granted here, so the outer middleware keeps
+        redirecting/denying them. ``GET /api/skills`` needs read authority
+        (the handler still filters rows down to the allowlist). Every
+        individual-skill path requires the exact skill id to be listed in
+        the record's ``skills`` allowlist plus the matching operation
+        permission: reads take ``skills:read``/``skills:write``, publishing
+        takes ``skills:write``, usage telemetry takes ``skills:usage``,
+        install reports take ``skills:install``. DELETE (and any other
+        method) is never granted to a scoped token, and an absent or empty
+        allowlist denies every individual skill even when permissions are
+        set.
+        """
+        permissions = row["permissions"]
+        if path == "/api/skills":
+            if method != "GET":
+                return False
+            return "skills:read" in permissions or "skills:write" in permissions
+        rest = path[len("/api/skills/"):]
+        raw_name, _, raw_tail = rest.partition("/")
+        skill_id = unquote(raw_name)
+        if not skill_id or skill_id not in row["skills"]:
+            return False  # exact id match; no allowlist ⇒ no asset access
+        if method == "GET":
+            return "skills:read" in permissions or "skills:write" in permissions
+        if method != "POST":
+            return False  # DELETE/PUT/PATCH never granted to scoped tokens
+        if raw_tail == "revisions":
+            return "skills:write" in permissions
+        if raw_tail == "usage":
+            return "skills:usage" in permissions
+        if raw_tail == "installations":
+            return "skills:install" in permissions
+        return False
+
     def authorize_http(self, request: Request) -> bool:
         """Allow outer auth middleware to pass only explicitly permitted calls."""
         row = self.record_for_request(request)
@@ -136,6 +193,8 @@ class ScopedPrincipalRegistry:
             return False
         path = request.url.path
         method = request.method.upper()
+        if path == "/api/skills" or path.startswith("/api/skills/"):
+            return self._skill_http_authority(row, path, method)
         permission: str | None = None
         if path.startswith("/api/v2/brain/events"):
             permission = "events:write" if method in {"POST", "PUT", "PATCH", "DELETE"} else "events:read"
