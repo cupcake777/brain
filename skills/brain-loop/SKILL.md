@@ -3,7 +3,7 @@ name: brain-loop
 description: "Use when working with Brain shared experience or evidence. Retrieve relevant lessons, report actual outcomes, submit evidence-backed proposals, and keep external literature separate."
 license: MIT
 metadata:
-  version: "1.4.4"
+  version: "1.4.5"
   author: Hermes Agent
   platforms: "linux, macos, windows"
   hermes:

@@ -1,7 +1,7 @@
 name: skill-suites
 
-# Lean CI: only the portable skill-management suites plus the app wiring
-# suite — never the full repository test suite. Dependencies come from
+# Lean CI: portable skill-management, app wiring and the evidence hook
+# regression — not the full repository test suite. Dependencies come from
 # pyproject.toml (project deps + [dev] extras: pytest, httpx2).
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
-      - name: Run skill suites and app wiring tests
+      - name: Run skill suites, app wiring and evidence hook tests
         run: |
           python -m pytest \
             tests/test_skill_registry.py \
@@ -31,4 +31,5 @@ jobs:
             tests/test_skill_sync.py \
             tests/test_local_skill_bridge.py \
             tests/test_gallery_skill_bridge.py \
+            tests/test_evidence_prompt_deadline.py \
             tests/test_v2_app_wiring.py

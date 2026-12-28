@@ -135,9 +135,7 @@ def test_v2_request_reply_returns_to_the_same_proposal(setup):
     assert '检查了归档目录' in page.text
 
 
-def test_agent_prompt_and_cli_reply_use_assigned_request(monkeypatch, tmp_path, capsys):
-    import runpy
-    import sys
+def test_agent_prompt_and_cli_reply_use_assigned_request(monkeypatch, tmp_path):
     from pathlib import Path
 
     scripts = Path(__file__).resolve().parents[1] / 'skills' / 'brain-loop' / 'scripts'
@@ -160,13 +158,8 @@ def test_agent_prompt_and_cli_reply_use_assigned_request(monkeypatch, tmp_path, 
     monkeypatch.setenv('BRAIN_SESSION_ID', 'reply-session')
     monkeypatch.setattr(brain, 'request', request)
     monkeypatch.setattr(brain, 'resolve_token', lambda: 'fixture-token')
-    monkeypatch.setattr(sys, 'argv', ['brain_hook_launcher.py', 'evidence-prompt', 'codex'])
-    with pytest.raises(SystemExit) as hook_exit:
-        runpy.run_path(str(scripts / 'brain_hook_launcher.py'), run_name='__main__')
-    assert hook_exit.value.code == 0
-    output = json.loads(capsys.readouterr().out)['hookSpecificOutput']
-    assert output['hookEventName'] == 'UserPromptSubmit'
-    assert 'evidence-inbox' in output['additionalContext'] and 'Stored request text' not in output['additionalContext']
+    reminder = brain.evidence_prompt()
+    assert 'evidence-inbox' in reminder and 'Stored request text' not in reminder
     assert request_calls[0] == ('/api/v1/brain/evidence-requests', {'write': True, 'timeout': 1.0, 'project': 'general'})
 
     reply_file = tmp_path / 'reply.json'

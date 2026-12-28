@@ -3,8 +3,8 @@
 
 Resolves the agent identity and Brain credentials, then delegates to the
 portable adapter. The adapter sanitizes payloads and persists them to the
-durable outbox before draining; this launcher never prints secrets and only
-adds credential resolution.
+durable outbox before draining. The optional evidence reminder runs under
+a separate query deadline. This launcher never prints secrets.
 
 Resolution order (first non-empty wins):
 
@@ -27,10 +27,9 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+EVIDENCE_QUERY_TIMEOUT = 2.0
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-
-import multi_agent_adapter as adapter  # noqa: E402
 
 
 def _config_dir() -> Path:
@@ -125,17 +124,39 @@ def _apply_credentials(host: str) -> None:
 
 def main() -> int:
     command = sys.argv[1] if len(sys.argv) > 1 else "hook"
+    if command == "_evidence-query" and len(sys.argv) == 3:
+        import brain
+
+        _apply_credentials(sys.argv[2])
+        context = brain.evidence_prompt()
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
+        return 0
     if command not in {"hook", "flush", "flush-background", "evidence-prompt"}:
         print("usage: brain_hook_launcher.py [hook <host> | flush | flush-background | evidence-prompt <host>]", file=sys.stderr)
         return 2
     host = sys.argv[2] if command in {'hook', 'evidence-prompt'} and len(sys.argv) > 2 else 'claude-code'
-    _apply_credentials(host)
-    if command == 'evidence-prompt':
-        import brain
-        context = brain.evidence_prompt()
-        if context:
-            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': context}}))
+    if command == "evidence-prompt":
+        # A socket inactivity timeout does not bound DNS or a trickled body.
+        # On timeout, subprocess.run kills and reaps this one-shot worker.
+        try:
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "brain_hook_launcher.py"), "_evidence-query", host],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=EVIDENCE_QUERY_TIMEOUT,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+        if result.returncode == 0 and result.stdout:
+            sys.stdout.write(result.stdout)
         return 0
+
+    import multi_agent_adapter as adapter
+
+    _apply_credentials(host)
     if command == "hook":
         return adapter.main_argv(["hook", "--source", host, "--drain"])
     if command == "flush-background":

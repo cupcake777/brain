@@ -86,7 +86,7 @@ codex plugin remove brain@brain
 codex plugin add brain@brain
 ```
 
-The Codex manifest is version `1.4.3`. Review and trust the **new** hook definition in `/hooks`, then start a new thread. Codex tool events use `agent_id=codex`; the earlier `1.2.0` package mislabeled them `claude-code`. The Codex `SessionEnd` hook has a 3-second limit and starts a detached flush of the durable outbox; check `multi_agent_adapter.py stats` after a real tool call to verify uploads. Existing event labels are not rewritten.
+Version `1.4.5` gives the optional `UserPromptSubmit` evidence reminder a 2-second query budget while keeping the 4-second host timeout. If the query runs out of time, no reminder is injected and the next prompt checks again. Review and trust the installed hooks in `/hooks` if prompted, then start a new thread. Codex tool events use `agent_id=codex`; the earlier `1.2.0` package mislabeled them `claude-code`. The Codex `SessionEnd` hook has a 3-second limit and starts a detached flush of the durable outbox; check `multi_agent_adapter.py stats` after a real tool call to verify uploads. Existing event labels are not rewritten.
 
 ### Project activity capture
 
